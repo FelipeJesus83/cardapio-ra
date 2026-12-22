@@ -14,6 +14,8 @@
   button:disabled{opacity:.5}
   #dica{position:fixed;left:50%;bottom:calc(28px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(255,255,255,.92);border-radius:999px;padding:12px 20px;font-size:15px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.15);display:none;white-space:nowrap}
   #erro{color:#B42318;font-size:14px}
+  html.ra,html.ra body{background:transparent !important}
+  html.ra canvas{background:transparent}
 </style>
 </head>
 <body>
@@ -118,6 +120,8 @@ async function iniciar() {
   renderer.xr.setReferenceSpaceType('local');
   await renderer.xr.setSession(session);
   $('#tela').style.display = 'none';
+  document.documentElement.classList.add('ra');
+  renderer.setClearColor(0x000000, 0);
   mostrarDica('Mexa o celular devagar sobre a mesa');
   const viewer = await session.requestReferenceSpace('viewer');
   hitSource = await session.requestHitTestSource({ space: viewer });
