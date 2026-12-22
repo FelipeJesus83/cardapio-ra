@@ -107,7 +107,7 @@ try {
 } catch (e) { erro.textContent = 'Não consegui carregar o 3D.'; }
 
 // RA
-let hitSource = null, colocado = false, inicio = 0;
+let hitSource = null, colocado = false, inicio = 0, inicioRA = 0;
 async function iniciar() {
   if (!navigator.xr || !(await navigator.xr.isSessionSupported('immersive-ar'))) {
     erro.textContent = 'Este navegador não abre a câmera em RA. Abra pelo link do cardápio.';
@@ -123,14 +123,23 @@ async function iniciar() {
   document.documentElement.classList.add('ra');
   renderer.setClearColor(0x000000, 0);
   mostrarDica('Mexa o celular devagar sobre a mesa');
+  inicioRA = performance.now();
   const viewer = await session.requestReferenceSpace('viewer');
   hitSource = await session.requestHitTestSource({ space: viewer });
   session.addEventListener('select', colocar);
   session.addEventListener('end', () => { location.reload(); });
 }
 function colocar() {
-  if (colocado || !mira.visible) return;
-  mira.matrix.decompose(grupo.position, new THREE.Quaternion(), new THREE.Vector3());
+  if (colocado) return;
+  if (mira.visible) {
+    mira.matrix.decompose(grupo.position, new THREE.Quaternion(), new THREE.Vector3());
+  } else if (performance.now() - inicioRA > 3000) {
+    // sem superfície detectada: coloca 50 cm à frente e 35 cm abaixo do celular, preso no espaço
+    const pos = new THREE.Vector3(), dir = new THREE.Vector3();
+    camera.getWorldPosition(pos); camera.getWorldDirection(dir);
+    dir.y = 0; if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1); dir.normalize();
+    grupo.position.copy(pos).addScaledVector(dir, 0.5); grupo.position.y = pos.y - 0.35;
+  } else return;
   // vira a pizza de frente para quem olha
   const cam = new THREE.Vector3(); camera.getWorldPosition(cam);
   grupo.rotation.set(0, Math.atan2(cam.x - grupo.position.x, cam.z - grupo.position.z), 0);
@@ -156,6 +165,7 @@ renderer.setAnimationLoop((t, frame) => {
       mostrarDica('Toque na tela para colocar o prato');
     } else {
       mira.visible = false;
+      if (performance.now() - inicioRA > 3000) mostrarDica('Toque na tela para colocar o prato');
     }
   }
   if (colocado) { // cresce de 0 a 100% em 0,8 s e para
