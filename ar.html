@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ver na minha mesa</title>
+<style>
+  html,body{margin:0;height:100%;background:#fff;font-family:-apple-system,system-ui,sans-serif;color:#0E1A2B}
+  #tela{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center}
+  #tela img{width:220px;height:220px;object-fit:cover;border-radius:24px;box-shadow:0 10px 30px rgba(0,0,0,.12)}
+  h1{font-size:22px;margin:0}
+  p{margin:0;color:#4A5568;font-size:15px;line-height:1.4}
+  button{border:0;border-radius:999px;background:#1662D4;color:#fff;font-size:18px;font-weight:600;padding:16px 28px}
+  button:disabled{opacity:.5}
+  #dica{position:fixed;left:50%;bottom:calc(28px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(255,255,255,.92);border-radius:999px;padding:12px 20px;font-size:15px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.15);display:none;white-space:nowrap}
+  #erro{color:#B42318;font-size:14px}
+</style>
+</head>
+<body>
+<div id="tela">
+  <img id="foto" alt="" hidden>
+  <h1 id="nome">Carregando…</h1>
+  <p>Acenda a luz, aponte para a mesa a uns 40 cm e mexa devagar.</p>
+  <button id="btn" disabled>Carregando o prato…</button>
+  <p id="erro"></p>
+</div>
+<div id="dica"></div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const id = new URLSearchParams(location.search).get('id') || 'pizza';
+const $ = s => document.querySelector(s);
+const dica = $('#dica'), btn = $('#btn'), erro = $('#erro');
+const mostrarDica = t => { dica.textContent = t; dica.style.display = t ? 'block' : 'none'; };
+
+// dados do prato
+let prato;
+try {
+  const dados = await (await fetch('cardapio.json')).json();
+  prato = dados.produtos.find(p => p.id === id) || dados.produtos[0];
+  $('#nome').textContent = prato.nome;
+  $("#foto").src = prato.foto; $("#foto").hidden = false;
+} catch (e) { erro.textContent = 'Não consegui carregar o cardápio.'; }
+
+// cena
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 20);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const sol = new THREE.DirectionalLight(0xffffff, 1.6);
+sol.position.set(0.3, 1.2, 0.4);
+sol.castShadow = true;
+sol.shadow.mapSize.set(1024, 1024);
+Object.assign(sol.shadow.camera, { left: -0.4, right: 0.4, top: 0.4, bottom: -0.4, near: 0.1, far: 3 });
+sol.shadow.radius = 6;
+scene.add(sol, sol.target);
+
+// grupo do prato (já em metros, tamanho real)
+const grupo = new THREE.Group();
+grupo.visible = false;
+scene.add(grupo);
+const sombra = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), new THREE.ShadowMaterial({ opacity: 0.35 }));
+sombra.rotation.x = -Math.PI / 2;
+sombra.receiveShadow = true;
+grupo.add(sombra);
+
+// mira (onde vai cair)
+const mira = new THREE.Mesh(
+  new THREE.RingGeometry(0.06, 0.075, 48).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 })
+);
+mira.matrixAutoUpdate = false;
+mira.visible = false;
+scene.add(mira);
+
+try {
+  const gltf = await new GLTFLoader().loadAsync(prato.modelo3d.glb);
+  const modelo = gltf.scene;
+  modelo.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
+  // base no chão e centrado (o arquivo já vem em escala real)
+  const caixa = new THREE.Box3().setFromObject(modelo);
+  const c = caixa.getCenter(new THREE.Vector3());
+  modelo.position.sub(new THREE.Vector3(c.x, caixa.min.y, c.z));
+  grupo.add(modelo);
+  btn.disabled = false;
+  btn.textContent = 'Ver na minha mesa';
+} catch (e) { erro.textContent = 'Não consegui carregar o 3D.'; }
+
+// RA
+let hitSource = null, colocado = false, inicio = 0;
+async function iniciar() {
+  if (!navigator.xr || !(await navigator.xr.isSessionSupported('immersive-ar'))) {
+    erro.textContent = 'Este navegador não abre a câmera em RA. Abra pelo link do cardápio.';
+    return;
+  }
+  const session = await navigator.xr.requestSession('immersive-ar', {
+    requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay', 'light-estimation'],
+    domOverlay: { root: document.body }
+  });
+  renderer.xr.setReferenceSpaceType('local');
+  await renderer.xr.setSession(session);
+  $('#tela').style.display = 'none';
+  mostrarDica('Mexa o celular devagar sobre a mesa');
+  const viewer = await session.requestReferenceSpace('viewer');
+  hitSource = await session.requestHitTestSource({ space: viewer });
+  session.addEventListener('select', colocar);
+  session.addEventListener('end', () => { location.reload(); });
+}
+function colocar() {
+  if (colocado || !mira.visible) return;
+  mira.matrix.decompose(grupo.position, new THREE.Quaternion(), new THREE.Vector3());
+  // vira a pizza de frente para quem olha
+  const cam = new THREE.Vector3(); camera.getWorldPosition(cam);
+  grupo.rotation.set(0, Math.atan2(cam.x - grupo.position.x, cam.z - grupo.position.z), 0);
+  sol.target.position.copy(grupo.position);
+  sol.position.copy(grupo.position).add(new THREE.Vector3(0.3, 1.2, 0.4));
+  grupo.scale.setScalar(0.001);
+  grupo.visible = true;
+  mira.visible = false;
+  colocado = true;
+  inicio = performance.now();
+  mostrarDica('');
+}
+btn.addEventListener('click', iniciar);
+
+renderer.setAnimationLoop((t, frame) => {
+  if (frame && hitSource && !colocado) {
+    const hits = frame.getHitTestResults(hitSource);
+    const ref = renderer.xr.getReferenceSpace();
+    if (hits.length) {
+      const pose = hits[0].getPose(ref);
+      mira.visible = true;
+      mira.matrix.fromArray(pose.transform.matrix);
+      mostrarDica('Toque na tela para colocar o prato');
+    } else {
+      mira.visible = false;
+    }
+  }
+  if (colocado) { // cresce de 0 a 100% em 0,8 s e para
+    const k = Math.min(1, (performance.now() - inicio) / 800);
+    const e = 1 - Math.pow(1 - k, 3);
+    grupo.scale.setScalar(Math.max(0.001, e));
+  }
+  renderer.render(scene, camera);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
