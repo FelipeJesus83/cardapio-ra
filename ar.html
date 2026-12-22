@@ -1,4 +1,15 @@
 <!DOCTYPE html>
+<!--
+  COMO ABRIR A RA (forma única, use em todo botão "Ver na minha mesa"):
+    iPhone/iPad : https://appclip.needle.tools/ar?url=<ar.html?id=PRATO, codificado>
+                  ex.: https://appclip.needle.tools/ar?url=https%3A%2F%2Ffelipejesus83.github.io%2Fcardapio-ra%2Far.html%3Fid%3Dpizza
+                  (App Clip grátis da Needle, ARKit via WebXR; o Safari sozinho não tem WebXR AR)
+    Android     : https://felipejesus83.github.io/cardapio-ra/ar.html?id=PRATO  (direto no Chrome, ARCore)
+  PRATO = "id" do produto em cardapio.json.  Depuração: acrescente &debug=1 para ver recursos ativos.
+  Fontes: https://engine.needle.tools/docs/how-to-guides/xr/ios-webxr-app-clip.html (formato do link;
+  "anchoring isn't available yet" no iOS), https://www.w3.org/TR/webxr-hit-test/ (entityTypes),
+  https://immersive-web.github.io/anchors/ (âncoras), https://immersive-web.github.io/real-world-geometry/plane-detection.html
+-->
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
@@ -16,17 +27,31 @@
   #erro{color:#B42318;font-size:14px}
   html.ra,html.ra body{background:transparent !important}
   html.ra canvas{background:transparent}
+  canvas{display:block}
+  html:not(.ra) canvas{display:none}
+  #mover{position:fixed;top:calc(16px + env(safe-area-inset-top));right:16px;font-size:15px;padding:10px 18px;background:rgba(255,255,255,.92);color:#0E1A2B;box-shadow:0 6px 20px rgba(0,0,0,.15)}
 </style>
 </head>
 <body>
 <div id="tela">
-  <img id="foto" alt="" hidden>
+  <img id="foto" alt="" hidden onerror="this.hidden=true">
   <h1 id="nome">Carregando…</h1>
   <p>Acenda a luz, aponte para a mesa a uns 40 cm e mexa devagar.</p>
   <button id="btn" disabled>Carregando o prato…</button>
   <p id="erro"></p>
 </div>
 <div id="dica"></div>
+<button id="mover" hidden>Mover</button>
+<script>
+  // Se o three.js (CDN) não carregar, o módulo morre calado: avisa em 12 s.
+  setTimeout(function () {
+    if (!window.__raCarregado) {
+      var e = document.getElementById('erro');
+      if (e && !e.textContent) e.textContent = 'Não consegui carregar a RA. Verifique a internet e recarregue a página.';
+      var b = document.getElementById('btn'); if (b) b.textContent = 'Sem conexão';
+    }
+  }, 12000);
+</script>
 
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
@@ -35,6 +60,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+window.__raCarregado = true; // three.js chegou
 
 const id = new URLSearchParams(location.search).get('id') || 'pizza';
 const $ = s => document.querySelector(s);
@@ -42,13 +68,15 @@ const dica = $('#dica'), btn = $('#btn'), erro = $('#erro');
 const mostrarDica = t => { dica.textContent = t; dica.style.display = t ? 'block' : 'none'; };
 
 // dados do prato
-let prato;
+let prato = null;
 try {
-  const dados = await (await fetch('cardapio.json')).json();
+  const resp = await fetch('cardapio.json', { signal: AbortSignal.timeout(15000) });
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  const dados = await resp.json();
   prato = dados.produtos.find(p => p.id === id) || dados.produtos[0];
   $('#nome').textContent = prato.nome;
   $("#foto").src = prato.foto; $("#foto").hidden = false;
-} catch (e) { erro.textContent = 'Não consegui carregar o cardápio.'; }
+} catch (e) { prato = null; erro.textContent = 'Não consegui carregar o cardápio. Verifique a internet e recarregue.'; btn.textContent = 'Indisponível'; }
 
 // cena
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -93,8 +121,9 @@ mira.matrixAutoUpdate = false;
 mira.visible = false;
 scene.add(mira);
 
-try {
-  const gltf = await new GLTFLoader().loadAsync(prato.modelo3d.glb);
+if (prato) try {
+  const tempoEsgotado = new Promise((_, rej) => setTimeout(() => rej(new Error('tempo')), 30000));
+  const gltf = await Promise.race([new GLTFLoader().loadAsync(prato.modelo3d.glb), tempoEsgotado]);
   const modelo = gltf.scene;
   modelo.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
   // base no chão e centrado (o arquivo já vem em escala real)
@@ -104,74 +133,267 @@ try {
   grupo.add(modelo);
   btn.disabled = false;
   btn.textContent = 'Ver na minha mesa';
-} catch (e) { erro.textContent = 'Não consegui carregar o 3D.'; }
+} catch (e) { erro.textContent = 'Não consegui carregar o 3D. Verifique a internet e recarregue.'; btn.textContent = 'Indisponível'; }
 
 // RA
-let hitSource = null, colocado = false, inicio = 0, inicioRA = 0;
-async function iniciar() {
-  if (!navigator.xr || !(await navigator.xr.isSessionSupported('immersive-ar'))) {
-    erro.textContent = 'Este navegador não abre a câmera em RA. Abra pelo link do cardápio.';
-    return;
+// Estrutura: base = pose no mundo (âncora / mesa); grupo (filho) = giro de frente + crescer.
+const base = new THREE.Group();
+scene.add(base);
+scene.remove(grupo); base.add(grupo);
+
+const debug = new URLSearchParams(location.search).has('debug');
+const ref = () => renderer.xr.getReferenceSpace();
+let session = null, hitSource = null, colocado = false, inicio = 0, inicioRA = 0;
+let ancora = null;          // XRAnchor, se o navegador tiver (Android sim; Needle iOS ainda não)
+let versaoAncora = 0;       // evita corrida: só a âncora do pedido mais recente vale
+let viewer = null;          // espaço do celular (para recriar o hit-test ao mover)
+let alvo = null;            // {pos, quat, real:boolean} onde o prato vai cair
+let reserva = false;        // prato colocado sem superfície detectada
+let ajustado = false;       // reserva já corrigida por uma superfície real
+const miraPos = new THREE.Vector3(), miraQuat = new THREE.Quaternion();
+const tmpM = new THREE.Matrix4(), tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpS = new THREE.Vector3();
+const ALTURA_RESERVA = 0.35; // mesa ~35 cm abaixo do celular (pessoa sentada segurando o celular)
+
+mira.matrixAutoUpdate = true;
+const anel = mira.material;
+const mover = $('#mover');
+// toque no botão não deve virar "select" (colocar) na RA
+mover.addEventListener('beforexrselect', e => e.preventDefault());
+
+// Pose da câmera DESTE quadro (a do objeto camera é do quadro anterior).
+function poseCamera(frame) {
+  const vp = frame && frame.getViewerPose(ref());
+  if (vp) {
+    const p = vp.transform.position, o = vp.transform.orientation;
+    const q = new THREE.Quaternion(o.x, o.y, o.z, o.w);
+    return { pos: new THREE.Vector3(p.x, p.y, p.z), dir: new THREE.Vector3(0, 0, -1).applyQuaternion(q) };
   }
-  const session = await navigator.xr.requestSession('immersive-ar', {
-    requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay', 'light-estimation'],
-    domOverlay: { root: document.body }
-  });
-  renderer.xr.setReferenceSpaceType('local');
-  await renderer.xr.setSession(session);
-  $('#tela').style.display = 'none';
-  document.documentElement.classList.add('ra');
-  renderer.setClearColor(0x000000, 0);
-  mostrarDica('Mexa o celular devagar sobre a mesa');
-  inicioRA = performance.now();
-  const viewer = await session.requestReferenceSpace('viewer');
-  hitSource = await session.requestHitTestSource({ space: viewer });
-  session.addEventListener('select', colocar);
-  session.addEventListener('end', () => { location.reload(); });
+  const pos = new THREE.Vector3(), dir = new THREE.Vector3();
+  camera.getWorldPosition(pos); camera.getWorldDirection(dir);
+  return { pos, dir };
 }
-function colocar() {
-  if (colocado) return;
-  if (mira.visible) {
-    mira.matrix.decompose(grupo.position, new THREE.Quaternion(), new THREE.Vector3());
-  } else if (performance.now() - inicioRA > 3000) {
-    // sem superfície detectada: coloca 50 cm à frente e 35 cm abaixo do celular, preso no espaço
-    const pos = new THREE.Vector3(), dir = new THREE.Vector3();
-    camera.getWorldPosition(pos); camera.getWorldDirection(dir);
-    dir.y = 0; if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1); dir.normalize();
-    grupo.position.copy(pos).addScaledVector(dir, 0.5); grupo.position.y = pos.y - 0.35;
-  } else return;
-  // vira a pizza de frente para quem olha
-  const cam = new THREE.Vector3(); camera.getWorldPosition(cam);
-  grupo.rotation.set(0, Math.atan2(cam.x - grupo.position.x, cam.z - grupo.position.z), 0);
-  sol.target.position.copy(grupo.position);
-  sol.position.copy(grupo.position).add(new THREE.Vector3(0.3, 1.2, 0.4));
+
+async function criarHitSource() {
+  // plano + pontos + malha (LiDAR): se o plano falhar, pontos/malha ainda acham a mesa.
+  const tipos = [['plane', 'point', 'mesh'], ['plane', 'point'], null];
+  for (const t of tipos) {
+    try { return await session.requestHitTestSource(t ? { space: viewer, entityTypes: t } : { space: viewer }); }
+    catch (e) { if (!t) throw e; }
+  }
+}
+function pararBusca() { if (hitSource) { try { hitSource.cancel(); } catch (e) {} hitSource = null; } }
+function soltarAncora() {
+  versaoAncora++;
+  if (ancora) { try { ancora.delete(); } catch (e) {} ancora = null; }
+}
+// Tira o prato da mesa e volta a procurar (usado no "Mover" e ao sair).
+function limparPrato() {
+  soltarAncora();
+  colocado = false; reserva = false; ajustado = false; alvo = null;
+  grupo.visible = false; mira.visible = false;
+  mover.hidden = true;
+}
+// Volta para a tela inicial (sair da RA ou erro ao abrir).
+function sair() {
+  pararBusca(); limparPrato();
+  session = null; viewer = null;
+  mostrarDica('');
+  document.documentElement.classList.remove('ra');
+  $('#tela').style.display = '';
+  btn.disabled = !prato; btn.textContent = prato ? 'Ver na minha mesa' : 'Indisponível';
+}
+mover.addEventListener('click', async () => {
+  if (!session) return;
+  limparPrato();
+  inicioRA = performance.now() - 3000; // reserva já liberada
+  try { if (!hitSource) hitSource = await criarHitSource(); } catch (e) {}
+  mostrarDica('Mire o círculo na mesa e toque');
+});
+
+async function iniciar() {
+  btn.disabled = true;
+  erro.textContent = '';
+  try {
+    if (!navigator.xr || !(await navigator.xr.isSessionSupported('immersive-ar'))) {
+      throw new Error('Este navegador não abre a câmera em RA. Abra pelo link do cardápio.');
+    }
+    session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test'],
+      // opcionais: pedir 'plane-detection' pode ligar a busca de planos do ARKit; 'anchors' prende o prato
+      optionalFeatures: ['dom-overlay', 'anchors', 'plane-detection', 'light-estimation'],
+      domOverlay: { root: document.body }
+    });
+    // ouvintes logo após abrir: qualquer saída (ou erro adiante) volta para a tela inicial
+    session.addEventListener('end', sair);
+    session.addEventListener('select', ev => colocar(ev.frame));
+    renderer.xr.setReferenceSpaceType('local');
+    await renderer.xr.setSession(session);
+    $('#tela').style.display = 'none';
+    document.documentElement.classList.add('ra');
+    renderer.setClearColor(0x000000, 0);
+    mostrarDica('Mexa o celular devagar sobre a mesa');
+    inicioRA = performance.now();
+    viewer = await session.requestReferenceSpace('viewer');
+    hitSource = await criarHitSource();
+    if (debug) erro.textContent = 'recursos: ' + JSON.stringify(session.enabledFeatures || '?');
+  } catch (e) {
+    const s0 = session;
+    sair();
+    erro.textContent = (e && e.message && /navegador/.test(e.message)) ? e.message
+      : 'Não consegui abrir a câmera em RA. Tente de novo.';
+    if (s0) s0.end().catch(() => {});
+  }
+}
+
+// Raio do centro da tela contra os planos horizontais detectados (reserva do hit-test).
+function raioNosPlanos(frame, camPos, camDir) {
+  const planos = frame.detectedPlanes;
+  if (!planos || !planos.size) return null;
+  let melhor = null, dist = Infinity;
+  for (const pl of planos) {
+    if (pl.orientation && pl.orientation !== 'horizontal') continue;
+    const pose = frame.getPose(pl.planeSpace, ref());
+    if (!pose) continue;
+    tmpM.fromArray(pose.transform.matrix);
+    const inv = tmpM.clone().invert();
+    const o = camPos.clone().applyMatrix4(inv);
+    const d = camDir.clone().transformDirection(inv);
+    if (Math.abs(d.y) < 1e-4) continue;
+    const t = -o.y / d.y;
+    if (t <= 0.05 || t > 3 || t >= dist) continue;
+    const px = o.x + d.x * t, pz = o.z + d.z * t;
+    if (!dentro(pl.polygon, px, pz)) continue;
+    dist = t;
+    melhor = { pos: new THREE.Vector3(px, 0, pz).applyMatrix4(tmpM), quat: new THREE.Quaternion().setFromRotationMatrix(tmpM) };
+  }
+  return melhor;
+}
+function dentro(poly, x, z) {
+  let d = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.z > z) !== (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) d = !d;
+  }
+  return d;
+}
+// Reserva sem superfície: onde o centro da tela cruza uma "mesa" ~35 cm abaixo do celular.
+function alvoReserva(camPos, camDir) {
+  const yMesa = camPos.y - ALTURA_RESERVA;
+  let p;
+  if (camDir.y < -0.15) {
+    const t = (yMesa - camPos.y) / camDir.y;
+    p = camPos.clone().addScaledVector(camDir, Math.min(Math.max(t, 0.25), 1.2));
+  } else {
+    const f = tmpV.set(camDir.x, 0, camDir.z);
+    if (f.lengthSq() < 1e-6) f.set(0, 0, -1);
+    p = camPos.clone().addScaledVector(f.normalize(), 0.5);
+  }
+  p.y = yMesa;
+  return { pos: p, quat: new THREE.Quaternion() };
+}
+
+async function prender(frame, pos, quat, hit) {
+  // Tenta âncora (o ARKit/ARCore corrige a posição quando refina o mapa = sem deriva).
+  soltarAncora();
+  const v = versaoAncora;
+  let a = null;
+  try {
+    if (hit && hit.createAnchor) a = await hit.createAnchor();
+    else if (frame && frame.createAnchor) {
+      a = await frame.createAnchor(new XRRigidTransform({ x: pos.x, y: pos.y, z: pos.z }, { x: quat.x, y: quat.y, z: quat.z, w: quat.w }), ref());
+    }
+  } catch (e) { a = null; }
+  if (v !== versaoAncora) { if (a) { try { a.delete(); } catch (e) {} } return; } // pedido velho
+  ancora = a;
+  if (debug) erro.textContent = (erro.textContent || '') + ' | âncora: ' + (ancora ? 'sim' : 'não');
+}
+
+function colocar(frame) {
+  if (colocado || !alvo) return;
+  if (!alvo.real && performance.now() - inicioRA < 3000) return;
+  reserva = !alvo.real;
+  // hit do próprio quadro do toque (necessário para a âncora presa à superfície)
+  let hit = null;
+  if (frame && hitSource && alvo.real && alvo.deHit) hit = frame.getHitTestResults(hitSource)[0] || null;
+  base.position.copy(alvo.pos);
+  base.quaternion.copy(alvo.real ? alvo.quat : new THREE.Quaternion());
+  prender(frame, base.position, base.quaternion, hit);
+  // vira a pizza de frente para quem olha (giro só em Y, no espaço da base)
+  const cam = poseCamera(frame).pos;
+  base.updateMatrixWorld(true); base.worldToLocal(cam);
+  grupo.rotation.set(0, Math.atan2(cam.x, cam.z), 0);
   grupo.scale.setScalar(0.001);
   grupo.visible = true;
   mira.visible = false;
   colocado = true;
   inicio = performance.now();
-  mostrarDica('');
+  mover.hidden = false;
+  if (!reserva) pararBusca(); // mesa real: para de varrer (economiza bateria, nada mais mexe)
+  mostrarDica(reserva ? 'Mesa não encontrada: prato colocado no ponto estimado' : '');
+  if (reserva) setTimeout(() => { if (!ajustado) mostrarDica(''); }, 3500);
 }
 btn.addEventListener('click', iniciar);
 
 renderer.setAnimationLoop((t, frame) => {
-  if (frame && hitSource && !colocado) {
+  if (!renderer.xr.isPresenting) return; // fora da RA não desenha nada
+  if (frame && hitSource) {
+    const { pos: camPos, dir: camDir } = poseCamera(frame);
     const hits = frame.getHitTestResults(hitSource);
-    const ref = renderer.xr.getReferenceSpace();
+    let achado = null;
     if (hits.length) {
-      const pose = hits[0].getPose(ref);
-      mira.visible = true;
-      mira.matrix.fromArray(pose.transform.matrix);
-      mostrarDica('Toque na tela para colocar o prato');
-    } else {
-      mira.visible = false;
-      if (performance.now() - inicioRA > 3000) mostrarDica('Toque na tela para colocar o prato');
+      const pose = hits[0].getPose(ref());
+      if (pose) {
+        tmpM.fromArray(pose.transform.matrix); tmpM.decompose(tmpV, tmpQ, tmpS);
+        // aceita só superfícies quase horizontais (normal = eixo Y da pose)
+        const normal = new THREE.Vector3(0, 1, 0).applyQuaternion(tmpQ);
+        if (normal.y > 0.8) { achado = { pos: tmpV.clone(), quat: tmpQ.clone(), real: true, hit: hits[0] }; }
+      }
+    }
+    if (!achado) { const p = raioNosPlanos(frame, camPos, camDir); if (p) achado = { ...p, real: true }; }
+
+    if (!colocado) {
+      const tempo = performance.now() - inicioRA;
+      const novo = achado || (tempo > 3000 ? { ...alvoReserva(camPos, camDir), real: false } : null);
+      if (novo) {
+        // suavização da mira: segue o alvo devagar; salto grande = pula direto
+        if (!mira.visible || miraPos.distanceTo(novo.pos) > 0.3) { miraPos.copy(novo.pos); miraQuat.copy(novo.quat); }
+        else { miraPos.lerp(novo.pos, 0.2); miraQuat.slerp(novo.quat, 0.2); }
+        mira.position.copy(miraPos); mira.quaternion.copy(miraQuat);
+        mira.visible = true;
+        anel.opacity = novo.real ? 0.95 : 0.45;
+        alvo = { pos: miraPos.clone(), quat: miraQuat.clone(), real: novo.real, deHit: !!novo.hit };
+        mostrarDica(novo.real ? 'Toque na tela para colocar o prato'
+                              : 'Não achei a mesa. Mire o círculo nela e toque');
+      } else { mira.visible = false; alvo = null; }
+    } else if (reserva && !ajustado && achado) {
+      // prato estava no "chute": se a mesa real aparecer perto dele, encosta nela (uma vez)
+      const dx = achado.pos.x - base.position.x, dz = achado.pos.z - base.position.z;
+      if (Math.hypot(dx, dz) < 0.6) {
+        base.position.y = achado.pos.y; base.quaternion.copy(achado.quat);
+        ajustado = true; reserva = false;
+        prender(frame, base.position, base.quaternion, achado.hit);
+        pararBusca();
+        mostrarDica('');
+      }
     }
   }
-  if (colocado) { // cresce de 0 a 100% em 0,8 s e para
+  // âncora: a cada quadro usa a pose corrigida pelo ARKit/ARCore
+  if (frame && ancora && colocado) {
+    if (frame.trackedAnchors && !frame.trackedAnchors.has(ancora)) { /* perdeu rastreio: mantém última pose */ }
+    else {
+      const pose = frame.getPose(ancora.anchorSpace, ref());
+      if (pose) {
+        tmpM.fromArray(pose.transform.matrix); tmpM.decompose(tmpV, tmpQ, tmpS);
+        base.position.copy(tmpV); base.quaternion.copy(tmpQ);
+      }
+    }
+  }
+  if (colocado) {
+    sol.target.position.copy(base.position);
+    sol.position.copy(base.position).add(new THREE.Vector3(0.3, 1.2, 0.4));
+    // cresce de 0 a 100% em 0,8 s e para
     const k = Math.min(1, (performance.now() - inicio) / 800);
-    const e = 1 - Math.pow(1 - k, 3);
-    grupo.scale.setScalar(Math.max(0.001, e));
+    grupo.scale.setScalar(Math.max(0.001, 1 - Math.pow(1 - k, 3)));
   }
   renderer.render(scene, camera);
 });
