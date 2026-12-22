@@ -1,0 +1,60 @@
+{
+  "estabelecimento": {
+    "nome": "Nome do seu estabelecimento"
+  },
+  "categorias": [
+    {
+      "id": "pizzas",
+      "nome": "Pizzas"
+    },
+    {
+      "id": "bolos",
+      "nome": "Bolos"
+    },
+    {
+      "id": "doces",
+      "nome": "Doces"
+    }
+  ],
+  "produtos": [
+    {
+      "id": "pizza",
+      "categoria": "pizzas",
+      "nome": "Pizza branca com tomatinhos",
+      "descricao": "Pizza de 35 cm com mussarela, tomatinhos e manjericão. Veja na sua mesa em tamanho real.",
+      "preco": "Preço a definir",
+      "foto": "modelos/pizza-mini.jpg",
+      "modelo3d": {
+        "glb": "modelos/pizza.glb",
+        "usdz": "modelos/pizza.usdz",
+        "poster": "modelos/pizza-poster.png"
+      }
+    },
+    {
+      "id": "bolo-morango",
+      "categoria": "bolos",
+      "nome": "Bolo de chocolate com morangos",
+      "descricao": "Bolo de chocolate coberto de morangos frescos. Veja na sua mesa em tamanho real.",
+      "preco": "Preço a definir",
+      "foto": "modelos/bolo-morango-mini.jpg",
+      "modelo3d": {
+        "glb": "modelos/bolo-morango.glb",
+        "usdz": "modelos/bolo-morango.usdz",
+        "poster": "modelos/bolo-morango-poster.png"
+      }
+    },
+    {
+      "id": "panetone",
+      "categoria": "doces",
+      "nome": "Mini panetone de gotas de chocolate",
+      "descricao": "Mini panetone com gotas de chocolate.",
+      "preco": "Preço a definir",
+      "foto": "modelos/panetone-solo-mini.jpg",
+      "modelo3d": {
+        "glb": "modelos/panetone-solo.glb",
+        "usdz": "modelos/panetone-solo.usdz",
+        "poster": "modelos/panetone-solo-poster.png"
+      }
+    }
+  ]
+}

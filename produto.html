@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#FFFFFF">
+  <title>Produto</title>
+  <meta name="description" content="Cardápio digital: veja os produtos em 3D e na sua mesa pela câmera do celular.">
+  <meta property="og:title" content="Cardápio em 3D">
+  <meta property="og:description" content="Veja o produto na sua mesa pela câmera do celular.">
+  <meta property="og:image" content="modelos/panetone-poster.png">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2718%27 r=%2712%27 fill=%27%23B5733A%27/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Young+Serif&display=swap">
+  <link rel="stylesheet" href="estilo.css">
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body data-pagina="produto">
+  <noscript><p class="aviso">Ative o JavaScript para ver o produto em 3D.</p></noscript>
+  <header class="topo-produto">
+    <a class="voltar" href="index.html">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M12.5 4.5 7 10l5.5 5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Voltar ao cardápio
+    </a>
+  </header>
+
+  <main id="conteudo" class="produto">
+    <div class="palco" id="palco">
+      <model-viewer
+        id="visualizador"
+        alt=""
+        ar
+        ar-modes="webxr scene-viewer quick-look"
+        ar-scale="fixed"
+        ar-placement="floor"
+        camera-controls
+        disable-zoom
+        camera-orbit="20deg 62deg auto"
+        shadow-intensity="1"
+        interaction-prompt="none">
+        <!-- O botao de AR real fica no rodape fixo e chama activateAR().
+             Este elemento vazio ocupa o slot para esconder o botao padrao. -->
+        <span slot="ar-button" hidden></span>
+        <div slot="progress-bar" class="progresso" id="progresso" aria-hidden="true">
+          <div class="progresso-barra" id="progresso-barra"></div>
+        </div>
+      </model-viewer>
+
+      <p class="dica" id="dica" aria-hidden="true" hidden>Arraste para girar</p>
+
+      <div class="estado" id="estado" role="status" aria-live="polite">
+        <p id="estado-texto">Carregando o 3D…</p>
+        <button type="button" class="botao-contorno" id="tentar-de-novo" hidden>Tentar de novo</button>
+      </div>
+    </div>
+
+    <section class="info" aria-labelledby="nome-produto">
+      <h1 class="info-nome" id="nome-produto">Carregando…</h1>
+      <p class="info-preco" id="preco-produto"></p>
+      <p class="info-descricao" id="descricao-produto"></p>
+    </section>
+  </main>
+
+  <footer class="barra-ar" id="barra-ar">
+    <button type="button" class="botao-ar" id="botao-ar" disabled>Preparando o 3D…</button>
+    <p class="barra-ar-texto" id="barra-ar-texto">Com a luz acesa, afaste o celular uns 40 cm e mova devagar de um lado para o outro até o produto firmar na mesa.</p>
+  </footer>
+</body>
+</html>
