@@ -2,7 +2,7 @@
 <!--
   PRATO PARADO: roda direto no Safari (iPhone) e no Chrome (Android), sem App Clip e sem procurar a mesa.
   Câmera por getUserMedia + sensor de giro. O prato fica preso à DIREÇÃO em que foi colocado:
-  virar o celular não o move. Andar em volta dele não é medido (limite deste modo).
+  virar o celular não o move. O tamanho é fixo (real); a pinça aproxima a CÂMERA (vídeo e prato juntos). Andar em volta dele não é medido (limite deste modo).
   Uso: parado.html?id=PRATO   (câmera exige https). &debug=1 expõe a cena para testes.
 -->
 <html lang="pt-BR">
@@ -28,17 +28,20 @@
   a{color:#1662D4;font-weight:600;min-height:44px;display:flex;align-items:center}
   #topo{position:fixed;z-index:1;top:calc(14px + env(safe-area-inset-top));left:16px;right:16px;display:flex;justify-content:space-between;pointer-events:none}
   #topo button{pointer-events:auto;box-shadow:0 4px 16px rgba(0,0,0,.18)}
-  #dica{position:fixed;z-index:1;left:50%;bottom:calc(28px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#fff;border-radius:18px;padding:12px 18px;font-size:15px;font-weight:600;color:#18202E;box-shadow:0 4px 16px rgba(0,0,0,.18);width:max-content;max-width:calc(100% - 40px);box-sizing:border-box;text-align:center;pointer-events:none}
+  #prender{position:fixed;z-index:1;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);min-height:56px;padding:0 30px;font-size:18px;white-space:nowrap;background:#1662D4;color:#fff;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+  #prender.preso{background:#fff;color:#18202E}
+  #dica{position:fixed;z-index:1;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#fff;border-radius:18px;padding:12px 18px;font-size:15px;font-weight:600;color:#18202E;box-shadow:0 4px 16px rgba(0,0,0,.18);width:max-content;max-width:calc(100% - 40px);box-sizing:border-box;text-align:center;pointer-events:none}
 </style>
 </head>
 <body>
 <video id="cam" playsinline muted autoplay hidden></video>
-<div id="topo" hidden><button id="fechar">Fechar</button><button id="mover" hidden>Mover</button></div>
+<div id="topo" hidden><button id="fechar">Fechar</button><button id="longe" hidden>Afastar</button></div>
+<button id="prender" hidden>Prender aqui</button>
 <div id="dica" role="status" hidden></div>
 <main id="tela">
   <img id="foto" alt="" hidden>
   <h1 id="nome">Carregando…</h1>
-  <p>Aponte para a mesa e toque. O prato fica parado onde você colocar.</p>
+  <p>Aponte para a mesa e toque em Prender aqui. O prato fica parado, em tamanho real.</p>
   <button id="btn" disabled>Carregando o prato…</button>
   <p id="erro" role="alert"></p>
   <a id="voltar" href="index.html">Voltar ao cardápio</a>
@@ -110,9 +113,16 @@ function pontoNaMesa(nx, ny) {
   return h.normalize().multiplyScalar(longe).setY(-MESA);
 }
 function frente() { return Math.atan2(-prato3d.position.x, -prato3d.position.z); }
-let escala = 1, giroPrato = 0;
-function soltar() { preso = false; $('#mover').hidden = true; dica('Aponte para a mesa e toque para prender o prato'); }
-function prender() { preso = true; $('#mover').hidden = false; dica('Arraste para ajustar. Dois dedos: tamanho e giro'); setTimeout(() => { if (preso) dica(''); }, 4500); }
+let giroPrato = 0, zoom = 1, relogio = 0;
+function aviso(t) { clearTimeout(relogio); dica(t); relogio = setTimeout(() => dica(''), 4500); }
+function aproximar(z) { // aproxima vídeo e prato na mesma medida: o prato não muda de tamanho sobre a mesa
+  zoom = Math.min(4, Math.max(1, z)); if (zoom < 1.04) zoom = 1;
+  camera.zoom = zoom; camera.updateProjectionMatrix(); video.style.transform = zoom === 1 ? '' : `scale(${zoom})`;
+  $('#longe').hidden = zoom === 1;
+}
+function mostrarBotao() { const b = $('#prender'); b.hidden = false; b.textContent = preso ? 'Mover o prato' : 'Prender aqui'; b.classList.toggle('preso', preso); }
+function soltar() { preso = false; mostrarBotao(); clearTimeout(relogio); dica('Aponte para o lugar do prato. Gire com dois dedos'); }
+function prender() { preso = true; mostrarBotao(); aviso('Prato preso. Afaste dois dedos para ver de perto'); }
 
 btn.addEventListener('click', async () => {
   btn.disabled = true; erro.textContent = '';
@@ -126,7 +136,7 @@ btn.addEventListener('click', async () => {
     if (await pGiro === 'granted') addEventListener('deviceorientation', giro);
     video.srcObject = stream; video.hidden = false; await video.play().catch(() => {});
     camera.quaternion.copy(PADRAO); alvoQ.copy(PADRAO);
-    escala = 1; giroPrato = 0; ligado = true; prato3d.visible = true;
+    giroPrato = 0; aproximar(1); ligado = true; prato3d.visible = true;
     $('#tela').hidden = true; $('#topo').hidden = false; soltar();
     renderer.setAnimationLoop(quadro);
   } catch (e) {
@@ -138,41 +148,39 @@ btn.addEventListener('click', async () => {
 function fechar() {
   ligado = false; renderer.setAnimationLoop(null); removeEventListener('deviceorientation', giro); temGiro = false;
   if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; video.hidden = true;
-  $('#tela').hidden = false; $('#topo').hidden = true; dica(''); prato3d.visible = false; renderer.clear();
+  $('#tela').hidden = false; $('#topo').hidden = true; $('#prender').hidden = true; aproximar(1); clearTimeout(relogio); dica(''); prato3d.visible = false; renderer.clear();
 }
 $('#fechar').addEventListener('click', fechar);
-$('#mover').addEventListener('click', soltar);
+$('#prender').addEventListener('click', () => preso ? soltar() : prender());
+$('#longe').addEventListener('click', () => aproximar(1));
 document.addEventListener('visibilitychange', () => { if (!document.hidden && stream) video.play().catch(() => {}); });
 
 /* ---- toques ---- */
-const dedos = new Map(); let mexeu = 0, par0 = null;
-const tela2 = e => [e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2];
-const dupla = () => { const [a, b] = [...dedos.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x) }; };
+// Dois dedos: abrir/fechar aproxima a câmera; torcer gira o prato (só enquanto está solto).
+const dedos = new Map(); let par0 = null;
+const dupla = () => { const [a, b] = [...dedos.values()]; return { d: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), a: Math.atan2(b.y - a.y, b.x - a.x) }; };
 const cv = renderer.domElement;
-cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); dedos.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (dedos.size === 1) mexeu = 0; if (dedos.size === 2) { par0 = { ...dupla(), e: escala, g: giroPrato }; mexeu = 99; } });
+cv.addEventListener('pointerdown', e => { try { cv.setPointerCapture(e.pointerId); } catch (_) {} dedos.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (dedos.size === 2) par0 = { ...dupla(), z: zoom, g: giroPrato }; });
 cv.addEventListener('pointermove', e => {
   const p = dedos.get(e.pointerId); if (!p || !ligado) return;
-  const ax = p.x, ay = p.y; mexeu += Math.hypot(e.clientX - ax, e.clientY - ay); p.x = e.clientX; p.y = e.clientY;
-  if (dedos.size === 2 && par0) { const n = dupla(); escala = Math.min(2.5, Math.max(.4, par0.e * n.d / par0.d)); giroPrato = par0.g - (n.a - par0.a); }
-  else if (dedos.size === 1 && preso && mexeu > 8) { // move junto com o dedo, sem pular para baixo dele
-    const de = pontoNaMesa(...tela2({ clientX: ax, clientY: ay })), ate = pontoNaMesa(...tela2(e));
-    const f = frente(); prato3d.position.add(ate.sub(de)); prato3d.position.y = -MESA; giroPrato += f - frente();
-  }
+  p.x = e.clientX; p.y = e.clientY;
+  if (dedos.size === 2 && par0) { const n = dupla(); aproximar(par0.z * n.d / par0.d); if (!preso) giroPrato = par0.g - (n.a - par0.a); }
 });
-const solta = e => { if (dedos.delete(e.pointerId) && e.type === 'pointerup' && !dedos.size && mexeu < 10 && ligado && !preso) prender(); if (dedos.size < 2) par0 = null; };
+const solta = e => { dedos.delete(e.pointerId); if (dedos.size < 2) par0 = null; };
 cv.addEventListener('pointerup', solta); cv.addEventListener('pointercancel', solta);
+for (const g of ['gesturestart', 'gesturechange']) document.addEventListener(g, e => e.preventDefault(), { passive: false }); // Safari: sem zoom da página
 
 const meta = new THREE.Vector3();
 function quadro() {
   // segue firme em movimento rápido e alisa o tremor em movimento lento
-  const ang = camera.quaternion.angleTo(alvoQ); camera.quaternion.slerp(alvoQ, Math.min(1, .18 + ang * 6));
+  const ang = camera.quaternion.angleTo(alvoQ); camera.quaternion.slerp(alvoQ, Math.min(1, .18 / zoom + ang * 6));
   camera.updateMatrixWorld();
   if (!preso) { meta.copy(pontoNaMesa(0, -.12)); prato3d.position.lengthSq() < 1e-6 ? prato3d.position.copy(meta) : prato3d.position.lerp(meta, .25); }
-  prato3d.rotation.y = frente() + giroPrato; prato3d.scale.setScalar(escala);
+  prato3d.rotation.y = frente() + giroPrato;
   sol.target.position.copy(prato3d.position); sol.position.copy(prato3d.position).add(new THREE.Vector3(.35, 1.2, .3));
   renderer.render(cena, camera);
 }
-if (par.has('debug')) window.__parado = { camera, prato3d, estado: () => ({ preso, temGiro, escala }) };
+if (par.has('debug')) window.__parado = { camera, prato3d, estado: () => ({ preso, temGiro, zoom, escala: prato3d.scale.x, giro: giroPrato }) };
 </script>
 </body>
 </html>

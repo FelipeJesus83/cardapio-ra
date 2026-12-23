@@ -17,6 +17,7 @@
     // Endereço público onde o site está hospedado (usado pelo App Clip no iPhone)
     urlPublica: "https://felipejesus83.github.io/cardapio-ra/",
     paginaRA: "ar.html",
+    paginaIPhone: "parado.html",
     appClip: "https://appclip.needle.tools/ar?url="
   };
 
@@ -93,10 +94,9 @@
     if (ap.iosAppInterno) { avisoBarra(TEXTOS.abrirSafari); return; }
 
     if (ap.ios) {
-      // iPhone/iPad: o App Clip abre a página de RA. Ele exige endereço https público.
-      var base = location.protocol === "https:" ? new URL(".", location.href).href : RA.urlPublica;
-      var destino = base + RA.paginaRA + "?id=" + encodeURIComponent(id);
-      location.href = RA.appClip + encodeURIComponent(destino);
+      // iPhone/iPad: câmera direto no Safari, com o prato parado (testado no iPhone 12 Pro).
+      // O caminho antigo era o App Clip: RA.appClip + encodeURIComponent(<endereço do ar.html?id=...>)
+      location.href = RA.paginaIPhone + "?id=" + encodeURIComponent(id);
       return;
     }
 
@@ -282,6 +282,8 @@
     if (ap.computador) avisoBarra(TEXTOS.computador);
     else if (ap.iosAppInterno) avisoBarra(TEXTOS.abrirSafari);
     else if (ap.androidAppInterno) avisoBarra(TEXTOS.dicaChrome);
+
+    if (ap.ios) document.getElementById("texto-passo-3").textContent = "Toque em Prender aqui";
 
     var temDialogo = typeof painel.showModal === "function";
 
