@@ -1,27 +1,41 @@
-/* Cardápio digital com 3D/AR
+/* Cardápio digital com 3D e realidade aumentada (RA)
    Lê o cardapio.json e monta a lista (index.html) ou a tela do produto (produto.html).
    Precisa ser aberto por http(s), não direto do arquivo (file://). */
 
 (function () {
   "use strict";
 
+  /* ================= Motor de RA (configuração) =================
+     Tudo o que diz respeito a "qual programa abre a câmera" está aqui
+     e na função abrirRA(), mais abaixo. O resto do site não sabe disso.
+
+     Como trocar de motor no futuro:
+     - Outro site/serviço de RA: mude os endereços abaixo ou só o corpo de abrirRA().
+     - App nativo da casa: troque só o corpo de abrirRA() para abrir o app
+       (ex.: location.href = "meuapp://produto/" + id). Botões e painel continuam iguais. */
+  var RA = {
+    // Endereço público onde o site está hospedado (usado pelo App Clip no iPhone)
+    urlPublica: "https://felipejesus83.github.io/cardapio-ra/",
+    paginaRA: "ar.html",
+    appClip: "https://appclip.needle.tools/ar?url="
+  };
+
   var TEXTOS = {
     carregando: "Carregando o 3D…",
     lento: "A conexão está lenta. O 3D ainda está carregando.",
     erro: "Não foi possível carregar o 3D.",
-    semAR: "Este aparelho não abre a realidade aumentada. Gire o produto com o dedo para ver todos os lados.",
-    computador: "Abra esta página no celular para ver o produto na sua mesa.",
+    computador: "Abra esta página no celular para ver o prato na sua mesa.",
     abrirSafari: "Para ver na mesa, toque em ⋯ (no canto da tela) e escolha Abrir no navegador.",
     dicaChrome: "Se a câmera não abrir, toque em ⋮ e escolha Abrir no Chrome.",
-    falhaAR: "Não abriu a câmera. Toque em ⋮ e escolha Abrir no Chrome, depois tente de novo.",
-    erroRodape: "O 3D não carregou. Toque em Tentar de novo.",
+    passo1Android: "Permita o uso da câmera",
     carregandoCardapio: "Carregando o cardápio…",
-    botaoPreparando: "Preparando o 3D…",
     botaoAR: "Ver na minha mesa",
     falhaCardapio: "Não foi possível carregar o cardápio. Atualize a página."
   };
 
   var SEGUNDOS_PARA_LENTO = 8;
+
+  var CUBO_SVG = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/></svg>';
 
   function el(tag, classe, texto) {
     var n = document.createElement(tag);
@@ -40,6 +54,56 @@
     });
   }
 
+  function detectarAparelho() {
+    var ua = navigator.userAgent || "";
+    var ios = /iPhone|iPad|iPod/.test(ua) ||
+      (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    var android = /Android/.test(ua);
+    var appInterno = /Instagram|FBAN|FBAV|FB_IAB|WhatsApp|Line\/|musical_ly|BytedanceWebview|Telegram/i.test(ua);
+    return {
+      ios: ios,
+      android: android,
+      computador: !ios && !android,
+      iosAppInterno: ios && appInterno,
+      androidAppInterno: android && appInterno
+    };
+  }
+
+  // Linha curta de estado na barra de baixo da página do produto
+  function avisoBarra(texto) {
+    var p = document.getElementById("barra-ar-texto");
+    if (!p) return;
+    p.textContent = texto || "";
+    p.hidden = !texto;
+  }
+
+  /* ================= Motor de RA (único lugar que decide) ================= */
+
+  function idProdutoPainel() {
+    return new URLSearchParams(location.search).get("id") || "";
+  }
+
+  function abrirRA(id) {
+    var ap = detectarAparelho();
+
+    // Computador: não tem câmera de RA. Só avisa.
+    if (ap.computador) { avisoBarra(TEXTOS.computador); return; }
+
+    // iPhone dentro de Instagram/WhatsApp/Facebook: precisa abrir no Safari.
+    if (ap.iosAppInterno) { avisoBarra(TEXTOS.abrirSafari); return; }
+
+    if (ap.ios) {
+      // iPhone/iPad: o App Clip abre a página de RA. Ele exige endereço https público.
+      var base = location.protocol === "https:" ? new URL(".", location.href).href : RA.urlPublica;
+      var destino = base + RA.paginaRA + "?id=" + encodeURIComponent(id);
+      location.href = RA.appClip + encodeURIComponent(destino);
+      return;
+    }
+
+    // Android: abre a página de RA no próprio navegador (Chrome com WebXR).
+    location.href = RA.paginaRA + "?id=" + encodeURIComponent(id);
+  }
+
   /* ---------------- Lista ---------------- */
 
   function montarLista(dados) {
@@ -52,6 +116,7 @@
     var chips = document.getElementById("lista-chips");
     var secoes = document.getElementById("secoes");
     var produtos = dados.produtos || [];
+    var links = [];
 
     (dados.categorias || []).forEach(function (cat) {
       var itens = produtos.filter(function (p) { return p.categoria === cat.id; });
@@ -64,6 +129,7 @@
       a.href = "#" + idSecao;
       li.appendChild(a);
       chips.appendChild(li);
+      links.push(a);
 
       var secao = el("section", "secao");
       secao.id = idSecao;
@@ -72,37 +138,63 @@
       h2.id = idSecao + "-titulo";
       secao.appendChild(h2);
 
-      var ul = el("ul");
+      var ul = el("ul", "cards");
       itens.forEach(function (p) { ul.appendChild(montarItem(p)); });
       secao.appendChild(ul);
       secoes.appendChild(secao);
     });
+
+    ativarChips(links);
+  }
+
+  // Marca o chip da categoria que está na tela (azul claro)
+  function ativarChips(links) {
+    if (!links.length) return;
+    function marcar(id) {
+      links.forEach(function (a) {
+        if (a.getAttribute("href") === "#" + id) a.setAttribute("aria-current", "location");
+        else a.removeAttribute("aria-current");
+      });
+    }
+    marcar(links[0].getAttribute("href").slice(1));
+    links.forEach(function (a) {
+      a.addEventListener("click", function () { marcar(a.getAttribute("href").slice(1)); });
+    });
+    if (!("IntersectionObserver" in window)) return;
+    var obs = new IntersectionObserver(function (entradas) {
+      entradas.forEach(function (e) { if (e.isIntersecting) marcar(e.target.id); });
+    }, { rootMargin: "-80px 0px -60% 0px" });
+    links.forEach(function (a) {
+      var s = document.getElementById(a.getAttribute("href").slice(1));
+      if (s) obs.observe(s);
+    });
   }
 
   function montarItem(p) {
-    var li = el("li", "item");
+    var li = el("li", "card");
     var tem3d = !p.exemplo && p.modelo3d && p.modelo3d.glb;
+    var endereco = "produto.html?id=" + encodeURIComponent(p.id);
 
-    var linha;
+    // Foto + nome: um único link para a página do produto (quando há 3D)
+    var topo;
     if (tem3d) {
-      linha = el("a", "item-linha");
-      linha.href = "produto.html?id=" + encodeURIComponent(p.id);
+      topo = el("a", "card-link");
+      topo.href = endereco;
     } else {
-      linha = el("div", "item-linha");
+      topo = el("div", "card-link");
     }
 
-    // Foto
     var foto;
     if (p.exemplo || !p.foto) {
-      foto = el("div", "item-foto item-foto--exemplo", "Foto do produto");
+      foto = el("div", "card-foto card-foto--exemplo", "Foto do produto");
       foto.setAttribute("aria-hidden", "true");
     } else {
-      foto = el("div", "item-foto");
+      foto = el("div", "card-foto");
       var img = el("img");
       img.src = p.foto;
       img.alt = "";
-      img.width = 88;
-      img.height = 88;
+      img.width = 400;
+      img.height = 300;
       img.loading = "lazy";
       img.decoding = "async";
       foto.appendChild(img);
@@ -112,37 +204,28 @@
         foto.appendChild(selo);
       }
     }
-    linha.appendChild(foto);
+    topo.appendChild(foto);
+    topo.appendChild(el("span", "card-nome", p.nome));
+    li.appendChild(topo);
 
-    // Texto
-    var texto = el("div", "item-texto");
-    texto.appendChild(el("span", "item-nome", p.nome));
-    if (p.exemplo) texto.appendChild(el("span", "etiqueta", "Exemplo"));
-    if (p.descricao) texto.appendChild(el("span", "item-descricao", p.descricao));
-    if (!p.exemplo && p.preco) texto.appendChild(el("span", "item-preco", p.preco));
-    if (tem3d) texto.appendChild(el("span", "botao-ver", "Ver na mesa"));
-    linha.appendChild(texto);
+    if (p.exemplo) li.appendChild(el("span", "etiqueta", "Exemplo"));
+    if (p.descricao) li.appendChild(el("p", "card-descricao", p.descricao));
+    if (!p.exemplo && p.preco) li.appendChild(el("p", "card-preco", p.preco));
 
-    li.appendChild(linha);
+    // Botão direto: abre a página do produto já com o painel da câmera
+    if (tem3d) {
+      var botao = el("a", "botao-mesa");
+      botao.href = endereco + "&ar=1";
+      botao.innerHTML = CUBO_SVG;
+      botao.appendChild(el("span", null, TEXTOS.botaoAR));
+      botao.appendChild(el("span", "so-leitor", ": " + p.nome));
+      li.appendChild(botao);
+    }
+
     return li;
   }
 
   /* ---------------- Produto ---------------- */
-
-  function detectarAparelho() {
-    var ua = navigator.userAgent || "";
-    var ios = /iPhone|iPad|iPod/.test(ua) ||
-      (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-    var android = /Android/.test(ua);
-    var appInterno = /Instagram|FBAN|FBAV|FB_IAB|WhatsApp|Line\//i.test(ua);
-    return {
-      ios: ios,
-      android: android,
-      computador: !ios && !android,
-      iosAppInterno: ios && appInterno,
-      androidAppInterno: android && appInterno
-    };
-  }
 
   function montarProduto(dados) {
     var params = new URLSearchParams(location.search);
@@ -176,7 +259,78 @@
       return;
     }
 
+    // O botão não espera o 3D da página: o ar.html carrega o próprio modelo.
+    iniciarPainel(p);
     iniciarVisualizador(p);
+  }
+
+  function iniciarPainel(p) {
+    var painel = document.getElementById("painel");
+    var botaoAR = document.getElementById("botao-ar");
+    var abrirCamera = document.getElementById("abrir-camera");
+    var fechar = document.getElementById("painel-fechar");
+    var ap = detectarAparelho();
+
+    // Os ícones são <svg>: a propriedade .hidden não funciona neles, só o atributo
+    if (ap.android) {
+      document.getElementById("texto-passo-1").textContent = TEXTOS.passo1Android;
+      document.getElementById("icone-passo-1").toggleAttribute("hidden", true);
+      document.getElementById("icone-passo-1-android").toggleAttribute("hidden", false);
+    }
+
+    // Avisos que valem desde o início
+    if (ap.computador) avisoBarra(TEXTOS.computador);
+    else if (ap.iosAppInterno) avisoBarra(TEXTOS.abrirSafari);
+    else if (ap.androidAppInterno) avisoBarra(TEXTOS.dicaChrome);
+
+    var temDialogo = typeof painel.showModal === "function";
+
+    function abrir() {
+      if (painel.open) return;
+      // Sem câmera de RA aqui (computador ou app interno do iPhone): só o aviso da barra
+      if (ap.computador || ap.iosAppInterno) { abrirRA(idProdutoPainel()); return; }
+      if (temDialogo) painel.showModal();
+      else { painel.setAttribute("open", ""); abrirCamera.focus(); }
+    }
+
+    function fecharPainel() {
+      if (!painel.open) return;
+      if (temDialogo) painel.close();
+      else { painel.removeAttribute("open"); botaoAR.focus(); }
+    }
+
+    botaoAR.disabled = false;
+    botaoAR.textContent = TEXTOS.botaoAR;
+    botaoAR.addEventListener("click", abrir);
+    fechar.addEventListener("click", fecharPainel);
+
+    // Toque no fundo escurecido fecha
+    painel.addEventListener("click", function (e) { if (e.target === painel) fecharPainel(); });
+
+    // Esc fecha (o <dialog> já faz isso; aqui cobre navegadores antigos)
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && painel.open && !temDialogo) fecharPainel();
+    });
+
+    // O toque em "Abrir câmera" é o gesto do usuário que o iPhone exige
+    abrirCamera.addEventListener("click", function () {
+      fecharPainel();
+      abrirRA(p.id);
+    });
+
+    // Ao voltar da câmera, o painel tem que estar fechado
+    window.addEventListener("pageshow", function (e) { if (e.persisted) fecharPainel(); });
+
+    // QR do prato (produto.html?id=X&ar=1): abre o painel direto e limpa a URL
+    var params = new URLSearchParams(location.search);
+    if (params.get("ar") === "1") {
+      abrir();
+      params.delete("ar");
+      var q = params.toString();
+      if (history.replaceState) {
+        history.replaceState(history.state, "", location.pathname + (q ? "?" + q : "") + location.hash);
+      }
+    }
   }
 
   function iniciarVisualizador(p) {
@@ -186,10 +340,7 @@
     var botaoTentar = document.getElementById("tentar-de-novo");
     var progresso = document.getElementById("progresso");
     var progressoBarra = document.getElementById("progresso-barra");
-    var botaoAR = document.getElementById("botao-ar");
-    var barraTexto = document.getElementById("barra-ar-texto");
 
-    var aparelho = detectarAparelho();
     var reduzirMovimento = window.matchMedia &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     var timerLento = null;
@@ -199,33 +350,12 @@
 
     function mostrarEstado(texto) { estadoTexto.textContent = texto || ""; }
 
-    // Rodapé: mostra só um texto, sem botão
-    function rodapeSoTexto(texto) {
-      botaoAR.hidden = true;
-      barraTexto.textContent = texto;
-      barraTexto.classList.add("sozinho");
-    }
-
-    function rodapeCarregando() {
-      botaoAR.hidden = false;
-      botaoAR.disabled = true;
-      botaoAR.textContent = TEXTOS.botaoPreparando;
-      barraTexto.textContent = "Com a luz acesa, afaste o celular uns 40 cm e mova devagar de um lado para o outro até o produto firmar na mesa.";
-      barraTexto.classList.remove("sozinho");
-    }
-
-    // Situações que não dependem do 3D carregar
-    var bloqueioFixo = null;
-    if (aparelho.computador) bloqueioFixo = TEXTOS.computador;
-    else if (aparelho.iosAppInterno) bloqueioFixo = TEXTOS.abrirSafari;
-
     function iniciarCarga() {
       carregado = false;
       botaoTentar.hidden = true;
       progresso.classList.remove("concluido");
       progressoBarra.style.width = "0%";
       mostrarEstado(TEXTOS.carregando);
-      if (bloqueioFixo) rodapeSoTexto(bloqueioFixo); else rodapeCarregando();
 
       clearTimeout(timerLento);
       timerLento = setTimeout(function () {
@@ -233,7 +363,6 @@
       }, SEGUNDOS_PARA_LENTO * 1000);
 
       mv.setAttribute("poster", p.modelo3d.poster || p.foto || "");
-      if (p.modelo3d.usdz) mv.setAttribute("ios-src", p.modelo3d.usdz);
       mv.setAttribute("src", p.modelo3d.glb);
     }
 
@@ -262,17 +391,6 @@
           mv.play({ repetitions: 1 });
         }
       } catch (err) { dica.hidden = false; /* modelo sem animação: segue parado */ }
-
-      if (bloqueioFixo) return;
-
-      if (mv.canActivateAR) {
-        botaoAR.hidden = false;
-        botaoAR.disabled = false;
-        botaoAR.textContent = TEXTOS.botaoAR;
-        if (aparelho.androidAppInterno) barraTexto.textContent = TEXTOS.dicaChrome;
-      } else {
-        rodapeSoTexto(TEXTOS.semAR);
-      }
     });
 
     mv.addEventListener("error", function () {
@@ -281,28 +399,14 @@
       progresso.classList.add("concluido");
       mostrarEstado(TEXTOS.erro);
       botaoTentar.hidden = false;
-      if (!bloqueioFixo) rodapeSoTexto(TEXTOS.erroRodape);
     });
 
     mv.addEventListener("finished", function () { if (dica.dataset.tocado !== "1") dica.hidden = false; });
 
-    // Se a câmera (AR) não abrir, avisa em vez de voltar calado
-    mv.addEventListener("ar-status", function (e) {
-      if (e.detail && e.detail.status === "failed") {
-        barraTexto.textContent = TEXTOS.falhaAR;
-        barraTexto.classList.remove("sozinho");
-      }
-    });
-
     botaoTentar.addEventListener("click", function () {
-      if (!customElements.get("model-viewer")) { location.reload(); return; }
+      if (!window.customElements || !customElements.get("model-viewer")) { location.reload(); return; }
       mv.removeAttribute("src");
       setTimeout(iniciarCarga, 50);
-    });
-
-    botaoAR.addEventListener("click", function () {
-      if (botaoAR.disabled) return;
-      mv.activateAR();
     });
 
     // A dica some no primeiro toque no modelo
@@ -321,7 +425,6 @@
         if (!customElements.get("model-viewer")) {
           mostrarEstado(TEXTOS.erro);
           botaoTentar.hidden = false;
-          if (!bloqueioFixo) rodapeSoTexto(TEXTOS.erroRodape);
         }
       }, 15000);
       customElements.whenDefined("model-viewer").then(function () {
@@ -345,9 +448,8 @@
       else if (pagina === "produto") montarProduto(dados);
     }).catch(function () {
       if (pagina === "lista") {
-        var aviso = document.getElementById("aviso-lista");
-        aviso.textContent = TEXTOS.falhaCardapio;
-        aviso.hidden = false;
+        avisoLista.textContent = TEXTOS.falhaCardapio;
+        avisoLista.hidden = false;
       } else {
         document.getElementById("nome-produto").textContent = TEXTOS.falhaCardapio;
         document.getElementById("palco").hidden = true;

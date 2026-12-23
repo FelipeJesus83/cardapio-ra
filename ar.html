@@ -2,7 +2,7 @@
 <!--
   COMO ABRIR A RA (forma única, use em todo botão "Ver na minha mesa"):
     iPhone/iPad : https://appclip.needle.tools/ar?url=<ar.html?id=PRATO, codificado>
-                  ex.: https://appclip.needle.tools/ar?url=https%3A%2F%2Ffelipejesus83.github.io%2Fcardapio-ra%2Far.html%3Fid%3Dpizza
+                  ex.: https://appclip.needle.tools/ar?url=https%3A%2F%2Ffelipejesus83.github.io%2Fcardapio-ra%2Far.html%3Fid%3DPRATO
                   (App Clip grátis da Needle, ARKit via WebXR; o Safari sozinho não tem WebXR AR)
     Android     : https://felipejesus83.github.io/cardapio-ra/ar.html?id=PRATO  (direto no Chrome, ARCore)
   PRATO = "id" do produto em cardapio.json.  Depuração: acrescente &debug=1 para ver recursos ativos.
@@ -25,6 +25,9 @@
   button:disabled{opacity:.5}
   #dica{position:fixed;left:50%;bottom:calc(28px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(255,255,255,.92);border-radius:999px;padding:12px 20px;font-size:15px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.15);display:none;white-space:nowrap}
   #erro{color:#B42318;font-size:14px}
+  #saida{display:flex;flex-direction:column;gap:10px;font-size:16px}
+  #saida[hidden]{display:none}
+  #saida a{color:#1662D4;font-weight:600}
   html.ra,html.ra body{background:transparent !important}
   html.ra canvas{background:transparent}
   canvas{display:block}
@@ -39,6 +42,7 @@
   <p>Acenda a luz, aponte para a mesa a uns 40 cm e mexa devagar.</p>
   <button id="btn" disabled>Carregando o prato…</button>
   <p id="erro"></p>
+  <div id="saida" hidden></div>
 </div>
 <div id="dica"></div>
 <button id="mover" hidden>Mover</button>
@@ -49,6 +53,13 @@
       var e = document.getElementById('erro');
       if (e && !e.textContent) e.textContent = 'Não consegui carregar a RA. Verifique a internet e recarregue a página.';
       var b = document.getElementById('btn'); if (b) b.textContent = 'Sem conexão';
+      var sd = document.getElementById('saida'), q = new URLSearchParams(location.search).get('id');
+      if (sd && sd.hidden) {
+        var a = document.createElement('a');
+        a.textContent = q ? 'Voltar ao prato' : 'Ver o cardápio';
+        a.href = q ? 'produto.html?id=' + encodeURIComponent(q) : 'index.html';
+        sd.appendChild(a); sd.hidden = false;
+      }
     }
   }, 12000);
 </script>
@@ -62,10 +73,19 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 window.__raCarregado = true; // three.js chegou
 
-const id = new URLSearchParams(location.search).get('id') || 'pizza';
+const id = new URLSearchParams(location.search).get('id'); // sem padrão: nunca mostrar outro prato calado
 const $ = s => document.querySelector(s);
 const dica = $('#dica'), btn = $('#btn'), erro = $('#erro');
 const mostrarDica = t => { dica.textContent = t; dica.style.display = t ? 'block' : 'none'; };
+// Mostra links de saída (texto via textContent: o id vem da URL, nunca vira HTML)
+function mostrarSaida(msg, links) {
+  erro.textContent = msg;
+  const s = $('#saida'); s.replaceChildren();
+  for (const [texto, href] of links) { const a = document.createElement('a'); a.textContent = texto; a.href = href; s.appendChild(a); }
+  s.hidden = false;
+  btn.hidden = true;
+}
+const linkProduto = () => 'produto.html?id=' + encodeURIComponent(prato ? prato.id : id || '');
 
 // dados do prato
 let prato = null;
@@ -73,10 +93,40 @@ try {
   const resp = await fetch('cardapio.json', { signal: AbortSignal.timeout(15000) });
   if (!resp.ok) throw new Error('HTTP ' + resp.status);
   const dados = await resp.json();
-  prato = dados.produtos.find(p => p.id === id) || dados.produtos[0];
-  $('#nome').textContent = prato.nome;
-  $("#foto").src = prato.foto; $("#foto").hidden = false;
+  // sem id: primeiro prato; id que não existe (ex.: QR antigo de prato removido): avisa, não troca de prato
+  prato = id ? (dados.produtos.find(p => p.id === id) || null) : (dados.produtos[0] || null);
+  if (prato) {
+    $('#nome').textContent = prato.nome;
+    $("#foto").src = prato.foto; $("#foto").hidden = false;
+  } else {
+    $('#nome').textContent = 'Produto não encontrado';
+    mostrarSaida('Este prato não está mais no cardápio.', [['Ver o cardápio', 'index.html']]);
+  }
 } catch (e) { prato = null; erro.textContent = 'Não consegui carregar o cardápio. Verifique a internet e recarregue.'; btn.textContent = 'Indisponível'; }
+
+// 2. Sem RA neste navegador (Android sem WebXR, Instagram, WhatsApp...): nunca beco sem saída.
+const ua = navigator.userAgent;
+const ehAndroid = /Android/i.test(ua);
+const ehIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+const ehApp = /Instagram|FBAN|FBAV|FB_IAB|WhatsApp|Line\/|TikTok|musical_ly/i.test(ua);
+function semRA() {
+  const links = [];
+  if (ehAndroid && prato) {
+    // plano B: Scene Viewer do Google com o .glb (tamanho real, sem redimensionar)
+    const glb = new URL(prato.modelo3d.glb, location.href).href;
+    const volta = new URL(linkProduto(), location.href).href;
+    links.push(['Ver com o Google (Scene Viewer)',
+      'intent://arvr.google.com/scene-viewer/1.0?file=' + encodeURIComponent(glb) + '&mode=ar_only&resizable=false' +
+      '#Intent;scheme=https;package=com.google.ar.core;action=android.intent.action.VIEW;S.browser_fallback_url=' +
+      encodeURIComponent(volta) + ';end;']);
+  }
+  links.push(['Voltar ao prato', linkProduto()]);
+  mostrarSaida(ehAndroid ? 'Abra no Chrome para ver o prato na sua mesa.'
+             : ehIOS ? 'Abra pelo link do cardápio no Safari para ver o prato na sua mesa.'
+             : 'Abra esta página no celular para ver o prato na sua mesa.', links);
+}
+// 1. app embutido: saída já aqui, sem esperar o .glb (se o download falhar, o link continua)
+if (ehApp && prato) semRA();
 
 // cena
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -133,7 +183,7 @@ if (prato) try {
   grupo.add(modelo);
   btn.disabled = false;
   btn.textContent = 'Ver na minha mesa';
-} catch (e) { erro.textContent = 'Não consegui carregar o 3D. Verifique a internet e recarregue.'; btn.textContent = 'Indisponível'; }
+} catch (e) { if (!ehApp) erro.textContent = 'Não consegui carregar o 3D. Verifique a internet e recarregue.'; btn.textContent = 'Indisponível'; }
 
 // RA
 // Estrutura: base = pose no mundo (âncora / mesa); grupo (filho) = giro de frente + crescer.
@@ -214,8 +264,8 @@ async function iniciar() {
   btn.disabled = true;
   erro.textContent = '';
   try {
-    if (!navigator.xr || !(await navigator.xr.isSessionSupported('immersive-ar'))) {
-      throw new Error('Este navegador não abre a câmera em RA. Abra pelo link do cardápio.');
+    if (!navigator.xr || !(await navigator.xr.isSessionSupported('immersive-ar').catch(() => false))) {
+      semRA(); return;
     }
     session = await navigator.xr.requestSession('immersive-ar', {
       requiredFeatures: ['hit-test'],
@@ -239,8 +289,7 @@ async function iniciar() {
   } catch (e) {
     const s0 = session;
     sair();
-    erro.textContent = (e && e.message && /navegador/.test(e.message)) ? e.message
-      : 'Não consegui abrir a câmera em RA. Tente de novo.';
+    erro.textContent = 'Não consegui abrir a câmera em RA. Tente de novo.';
     if (s0) s0.end().catch(() => {});
   }
 }
@@ -318,7 +367,7 @@ function colocar(frame) {
   base.position.copy(alvo.pos);
   base.quaternion.copy(alvo.real ? alvo.quat : new THREE.Quaternion());
   prender(frame, base.position, base.quaternion, hit);
-  // vira a pizza de frente para quem olha (giro só em Y, no espaço da base)
+  // vira o prato de frente para quem olha (giro só em Y, no espaço da base)
   const cam = poseCamera(frame).pos;
   base.updateMatrixWorld(true); base.worldToLocal(cam);
   grupo.rotation.set(0, Math.atan2(cam.x, cam.z), 0);

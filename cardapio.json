@@ -4,56 +4,35 @@
   },
   "categorias": [
     {
-      "id": "pizzas",
-      "nome": "Pizzas"
-    },
-    {
-      "id": "bolos",
-      "nome": "Bolos"
-    },
-    {
-      "id": "doces",
-      "nome": "Doces"
+      "id": "lanches",
+      "nome": "Lanches"
     }
   ],
   "produtos": [
     {
-      "id": "pizza",
-      "categoria": "pizzas",
-      "nome": "Pizza branca com tomatinhos",
-      "descricao": "Pizza de 35 cm com mussarela, tomatinhos e manjericão. Veja na sua mesa em tamanho real.",
+      "id": "hamburguer-fritas",
+      "categoria": "lanches",
+      "nome": "Hambúrguer com fritas",
+      "descricao": "Pão dourado, carne com queijo, alface, tomate e cebola roxa, com batatas fritas na tábua. Tábua de cerca de 32 × 23 cm. Veja na sua mesa em tamanho real. Modelo 3D: “Burger”, de Keith Ito (CC BY 4.0), modificado.",
       "preco": "Preço a definir",
-      "foto": "modelos/pizza-mini.jpg",
+      "foto": "modelos/hamburguer-fritas-mini.jpg",
       "modelo3d": {
-        "glb": "modelos/pizza.glb",
-        "usdz": "modelos/pizza.usdz",
-        "poster": "modelos/pizza-poster.png"
+        "glb": "modelos/hamburguer-fritas.glb",
+        "usdz": "modelos/hamburguer-fritas.usdz",
+        "poster": "modelos/hamburguer-fritas-poster.png"
       }
     },
     {
-      "id": "bolo-morango",
-      "categoria": "bolos",
-      "nome": "Bolo de chocolate com morangos",
-      "descricao": "Bolo de chocolate coberto de morangos frescos. Veja na sua mesa em tamanho real.",
+      "id": "hamburguer",
+      "categoria": "lanches",
+      "nome": "Cheeseburger",
+      "descricao": "Pão, carne, queijo, alface, tomate, picles, cebola e molho. Cerca de 12 × 11 cm. Veja na sua mesa em tamanho real.",
       "preco": "Preço a definir",
-      "foto": "modelos/bolo-morango-mini.jpg",
+      "foto": "modelos/hamburguer-mini.jpg",
       "modelo3d": {
-        "glb": "modelos/bolo-morango.glb",
-        "usdz": "modelos/bolo-morango.usdz",
-        "poster": "modelos/bolo-morango-poster.png"
-      }
-    },
-    {
-      "id": "panetone",
-      "categoria": "doces",
-      "nome": "Mini panetone de gotas de chocolate",
-      "descricao": "Mini panetone com gotas de chocolate.",
-      "preco": "Preço a definir",
-      "foto": "modelos/panetone-solo-mini.jpg",
-      "modelo3d": {
-        "glb": "modelos/panetone-solo.glb",
-        "usdz": "modelos/panetone-solo.usdz",
-        "poster": "modelos/panetone-solo-poster.png"
+        "glb": "modelos/hamburguer.glb",
+        "usdz": "modelos/hamburguer.usdz",
+        "poster": "modelos/hamburguer-poster.png"
       }
     }
   ]
