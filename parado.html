@@ -47,7 +47,7 @@
   <a id="voltar" href="index.html">Voltar ao cardápio</a>
 </main>
 <script>
-  setTimeout(function(){ if(!window.__ok){ document.getElementById('erro').textContent='Não consegui carregar. Verifique a internet e recarregue a página.'; } },15000);
+  setTimeout(function(){ var e=document.getElementById('erro'); if(!window.__ok && !e.textContent){ e.textContent='Não consegui carregar. Verifique a internet e recarregue a página.'; } },15000);
 </script>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
@@ -56,13 +56,15 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-window.__ok = true;
 const $ = s => document.querySelector(s), rad = Math.PI / 180;
 const par = new URLSearchParams(location.search), id = par.get('id');
 const btn = $('#btn'), erro = $('#erro'), video = $('#cam');
 const dica = t => { $('#dica').textContent = t; $('#dica').hidden = !t; };
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); }
+catch (e) { btn.textContent = 'Indisponível'; erro.textContent = 'Este navegador não consegue mostrar o 3D. Abra o link no Safari ou no Chrome.'; throw e; }
+window.__ok = true; erro.textContent = ''; // carregou: apaga o aviso de internet lenta, se já tinha aparecido
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -96,23 +98,30 @@ try {
 /* ---- giro do celular -> câmera 3D ---- */
 const alvoQ = new THREE.Quaternion(), eul = new THREE.Euler(), eixoZ = new THREE.Vector3(0, 0, 1);
 const q1 = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2), q0 = new THREE.Quaternion();
-let temGiro = false, ligado = false, preso = false, stream = null;
+let temGiro = false, ligado = false, preso = false, stream = null, semGiro = false, relogioGiro = 0;
+const TEXTO_SEM_GIRO = 'Sem acesso ao movimento, o prato não fica parado: ele anda junto com a tela. Para liberar, toque em Fechar, recarregue a página e toque em Permitir quando o celular pedir.';
+function avisarSemGiro() { semGiro = true; clearTimeout(relogio); dica(TEXTO_SEM_GIRO); }
 const PADRAO = new THREE.Quaternion().setFromEuler(new THREE.Euler(-42 * rad, 0, 0));
 function giro(e) {
   if (e.beta === null || e.gamma === null) return;
   const tela = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * rad;
   const q = new THREE.Quaternion().setFromEuler(eul.set(e.beta * rad, (e.alpha || 0) * rad, -e.gamma * rad, 'YXZ')).multiply(q1).multiply(q0.setFromAxisAngle(eixoZ, -tela));
-  if (!temGiro) { temGiro = true; camera.quaternion.copy(q); alvoQ.copy(q); }
+  if (!temGiro) { temGiro = true; camera.quaternion.copy(q); alvoQ.copy(q); if (semGiro && ligado) { semGiro = false; soltar(); } }
   else if (alvoQ.angleTo(q) > 0.12 * rad) alvoQ.copy(q); // tremor da mão: ignora
 }
 const MESA = 0.42; // altura estimada do celular sobre a mesa, em metros
+const LONGE = .9; // distância máxima do prato, em metros
+let semMesa = false, mesaAntes = false;
 function pontoNaMesa(nx, ny) {
+  // segue a linha que sai do ponto da tela: o prato fica sempre ali, mesmo com o celular torto.
+  // Se a linha não chega à mesa por perto (celular reto demais), para a LONGE metros.
   const d = new THREE.Vector3(nx, ny, .5).unproject(camera).sub(camera.position).normalize();
-  const h = new THREE.Vector3(d.x, 0, d.z); if (h.lengthSq() < 1e-6) h.set(0, 0, -1); 
-  const inc = Math.max(-d.y, .05), longe = Math.min(Math.hypot(d.x, d.z) / inc * MESA, .85);
-  return h.normalize().multiplyScalar(longe).setY(-MESA);
+  const s = d.y < -.05 ? MESA / -d.y : Infinity;
+  semMesa = s > (semMesa ? LONGE - .05 : LONGE); // folga: a dica não pisca no limite
+  return d.multiplyScalar(Math.min(s, LONGE)).add(camera.position);
 }
-function frente() { return Math.atan2(-prato3d.position.x, -prato3d.position.z); }
+let angFrente = 0; // perto da vertical o ângulo treme: guarda o último bom
+function frente() { const p = prato3d.position; if (Math.hypot(p.x, p.z) > .08) angFrente = Math.atan2(-p.x, -p.z); return angFrente; }
 let giroPrato = 0, zoom = 1, relogio = 0;
 function aviso(t) { clearTimeout(relogio); dica(t); relogio = setTimeout(() => dica(''), 4500); }
 function aproximar(z) { // aproxima vídeo e prato na mesma medida: o prato não muda de tamanho sobre a mesa
@@ -121,8 +130,12 @@ function aproximar(z) { // aproxima vídeo e prato na mesma medida: o prato não
   $('#longe').hidden = zoom === 1;
 }
 function mostrarBotao() { const b = $('#prender'); b.hidden = false; b.textContent = preso ? 'Mover o prato' : 'Prender aqui'; b.classList.toggle('preso', preso); }
-function soltar() { preso = false; mostrarBotao(); clearTimeout(relogio); dica('Aponte para o lugar do prato. Gire com dois dedos'); }
-function prender() { preso = true; mostrarBotao(); aviso('Prato preso. Afaste dois dedos para ver de perto'); }
+function soltar() { preso = false; mesaAntes = false; mostrarBotao(); clearTimeout(relogio); dica(semGiro ? TEXTO_SEM_GIRO : 'Aponte para o lugar do prato. Gire com dois dedos'); }
+function prender() {
+  if (!temGiro) { avisarSemGiro(); return; } // sem sensor não dá para prender: não finge que prendeu
+  if (semMesa) { aviso('Incline o celular para a mesa'); return; } // não prende no ar
+  preso = true; mostrarBotao(); aviso('Prato preso. Afaste dois dedos para ver de perto');
+}
 
 btn.addEventListener('click', async () => {
   btn.disabled = true; erro.textContent = '';
@@ -133,27 +146,43 @@ btn.addEventListener('click', async () => {
     if (!navigator.mediaDevices) throw { name: 'SemCamera' };
     const pCam = navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
     stream = await pCam;
-    if (await pGiro === 'granted') addEventListener('deviceorientation', giro);
-    video.srcObject = stream; video.hidden = false; await video.play().catch(() => {});
+    const trilha = stream.getVideoTracks()[0];
+    if (trilha) trilha.addEventListener('ended', () => { // câmera tomada por outro app, ligação, etc.
+      if (!ligado) return; fechar(); erro.textContent = 'A câmera parou. Toque em Abrir câmera para tentar de novo.';
+    });
+    const permGiro = await pGiro;
+    if (permGiro === 'granted') addEventListener('deviceorientation', giro);
+    video.srcObject = stream; video.hidden = false;
+    try { await video.play(); } catch (e) { throw { name: 'SemVideo' }; }
     camera.quaternion.copy(PADRAO); alvoQ.copy(PADRAO);
     giroPrato = 0; aproximar(1); ligado = true; prato3d.visible = true;
+    semGiro = false;
     $('#tela').hidden = true; $('#topo').hidden = false; soltar();
     renderer.setAnimationLoop(quadro);
+    // negado, ou o aparelho não manda o giro em ~2 s: avisa em vez de deixar o prato colado na tela
+    if (permGiro !== 'granted') avisarSemGiro();
+    else relogioGiro = setTimeout(() => { if (ligado && !temGiro) { avisarSemGiro(); if (preso) soltar(); } }, 2000);
   } catch (e) {
+    if (stream) fechar(); // não deixa a câmera ligada atrás da tela inicial
     erro.textContent = e.name === 'NotAllowedError' ? 'A câmera foi bloqueada. Recarregue a página e toque em Permitir.'
-      : e.name === 'SemCamera' ? 'Este navegador não libera a câmera. Copie o link e abra no Safari.' : 'Não consegui abrir a câmera. Feche outros apps que usam a câmera e tente de novo.';
+      : e.name === 'SemCamera' ? 'Este navegador não libera a câmera. Copie o link e abra no Safari.'
+      : e.name === 'SemVideo' ? 'A câmera abriu, mas a imagem não apareceu. Toque em Abrir câmera de novo.'
+      : 'Não consegui abrir a câmera. Feche outros apps que usam a câmera e tente de novo.';
   }
   btn.disabled = false;
 });
 function fechar() {
   ligado = false; renderer.setAnimationLoop(null); removeEventListener('deviceorientation', giro); temGiro = false;
+  clearTimeout(relogioGiro); preso = false; semGiro = false;
   if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; video.hidden = true;
   $('#tela').hidden = false; $('#topo').hidden = true; $('#prender').hidden = true; aproximar(1); clearTimeout(relogio); dica(''); prato3d.visible = false; renderer.clear();
 }
 $('#fechar').addEventListener('click', fechar);
 $('#prender').addEventListener('click', () => preso ? soltar() : prender());
 $('#longe').addEventListener('click', () => aproximar(1));
-document.addEventListener('visibilitychange', () => { if (!document.hidden && stream) video.play().catch(() => {}); });
+// saiu da página ou do app: desliga a câmera (o iOS pode matar a trilha em segundo plano)
+addEventListener('pagehide', () => { if (stream) fechar(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && stream) fechar(); });
 
 /* ---- toques ---- */
 // Dois dedos: abrir/fechar aproxima a câmera; torcer gira o prato (só enquanto está solto).
@@ -175,7 +204,11 @@ function quadro() {
   // segue firme em movimento rápido e alisa o tremor em movimento lento
   const ang = camera.quaternion.angleTo(alvoQ); camera.quaternion.slerp(alvoQ, Math.min(1, .18 / zoom + ang * 6));
   camera.updateMatrixWorld();
-  if (!preso) { meta.copy(pontoNaMesa(0, -.12)); prato3d.position.lengthSq() < 1e-6 ? prato3d.position.copy(meta) : prato3d.position.lerp(meta, .25); }
+  if (!preso) {
+    meta.copy(pontoNaMesa(0, 0)); // centro da tela
+    if (!semGiro && semMesa !== mesaAntes) { mesaAntes = semMesa; clearTimeout(relogio); dica(semMesa ? 'Incline o celular para a mesa' : 'Aponte para o lugar do prato. Gire com dois dedos'); }
+    prato3d.position.lengthSq() < 1e-6 ? prato3d.position.copy(meta) : prato3d.position.lerp(meta, .25);
+  }
   prato3d.rotation.y = frente() + giroPrato;
   sol.target.position.copy(prato3d.position); sol.position.copy(prato3d.position).add(new THREE.Vector3(.35, 1.2, .3));
   renderer.render(cena, camera);

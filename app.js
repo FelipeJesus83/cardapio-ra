@@ -9,16 +9,16 @@
      Tudo o que diz respeito a "qual programa abre a câmera" está aqui
      e na função abrirRA(), mais abaixo. O resto do site não sabe disso.
 
+     Hoje: iPhone abre paginaIPhone (prato parado, direto no Safari);
+     Android abre paginaRA (WebXR no Chrome). Os dois são relativos ao site.
+
      Como trocar de motor no futuro:
-     - Outro site/serviço de RA: mude os endereços abaixo ou só o corpo de abrirRA().
+     - Outro site/serviço de RA: mude as páginas abaixo ou só o corpo de abrirRA().
      - App nativo da casa: troque só o corpo de abrirRA() para abrir o app
        (ex.: location.href = "meuapp://produto/" + id). Botões e painel continuam iguais. */
   var RA = {
-    // Endereço público onde o site está hospedado (usado pelo App Clip no iPhone)
-    urlPublica: "https://felipejesus83.github.io/cardapio-ra/",
     paginaRA: "ar.html",
-    paginaIPhone: "parado.html",
-    appClip: "https://appclip.needle.tools/ar?url="
+    paginaIPhone: "parado.html"
   };
 
   var TEXTOS = {
@@ -95,7 +95,6 @@
 
     if (ap.ios) {
       // iPhone/iPad: câmera direto no Safari, com o prato parado (testado no iPhone 12 Pro).
-      // O caminho antigo era o App Clip: RA.appClip + encodeURIComponent(<endereço do ar.html?id=...>)
       location.href = RA.paginaIPhone + "?id=" + encodeURIComponent(id);
       return;
     }

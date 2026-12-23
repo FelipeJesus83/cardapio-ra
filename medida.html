@@ -3,7 +3,9 @@
   TESTE com o motor 8th Wall: roda no Safari e mede a posição do celular (dá para chegar perto do prato).
   LICENÇA: motor fechado da Niantic Spatial, "limited use". A cláusula 1.2 proíbe usar em produto PAGO cujo valor
   venha principalmente do motor, e o contrato pode ser encerrado com 5 dias de aviso. Só teste, até esclarecer.
-  Uso: medida.html?id=PRATO   &escala=real usa metros medidos (demora mais).   &debug=1 expõe a cena.
+  Uso: medida.html?id=PRATO   &debug=1 expõe a cena.
+  TAMANHO: o motor não sabe a distância real em metros (o modo 'absolute' levou 77 s e errou 5x na simulação).
+  Por isso o prato nasce no centro da tela como se estivesse a DISTANCIA metros, e daí em diante o tamanho é fixo.
 -->
 <html lang="pt-BR">
 <head>
@@ -60,11 +62,13 @@ const $ = s => document.querySelector(s), par = new URLSearchParams(location.sea
 const btn = $('#btn'), erro = $('#erro'), tela = $('#cam3d');
 let relogio = 0;
 const dica = (t, some) => { clearTimeout(relogio); $('#dica').textContent = t; $('#dica').hidden = !t; if (some) relogio = setTimeout(() => dica(''), 4500); };
-const ALTURA = 0.42; // o motor assume o celular a esta altura da mesa no começo (metros)
+const ALTURA = 0.6;     // altura inicial que o motor assume (só define a unidade interna)
+const DISTANCIA = 0.8;  // distância assumida ao nascer: a tábua de 32 cm ocupa uns 70% da largura da tela
 
 const prato3d = new THREE.Group();
 const sombra = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: .32 }));
 sombra.receiveShadow = true; prato3d.add(sombra);
+let meio = .05, escala = 1; // meia altura do prato, para centralizar o meio dele e não a base
 const motor = window.XR8 ? Promise.resolve() : new Promise((ok, no) => { addEventListener('xrloaded', ok, { once: true }); setTimeout(() => no(new Error('motor')), 40000); });
 try {
   const d = await (await fetch('cardapio.json', { cache: 'no-cache' })).json();
@@ -74,13 +78,19 @@ try {
   const m = (await new GLTFLoader().loadAsync(p.modelo3d.glb)).scene;
   m.traverse(o => { if (o.isMesh) o.castShadow = true; });
   const cx = new THREE.Box3().setFromObject(m), c = cx.getCenter(new THREE.Vector3());
-  m.position.sub(new THREE.Vector3(c.x, cx.min.y, c.z)); prato3d.add(m);
+  m.position.sub(new THREE.Vector3(c.x, cx.min.y, c.z)); prato3d.add(m); meio = (cx.max.y - cx.min.y) / 2;
   await motor; await XR8.loadChunk('slam');
   btn.disabled = false; btn.textContent = 'Abrir câmera';
 } catch (e) { btn.textContent = 'Indisponível'; erro.textContent = 'Não consegui carregar. Verifique a internet e recarregue a página.'; }
 
 let preso = false, estado = '', cena3 = null, primeiro = true;
-function mostrarBotao() { const b = $('#prender'); b.hidden = false; b.textContent = preso ? 'Mover o prato' : 'Prender aqui'; b.classList.toggle('preso', preso); }
+const alturas = []; // últimas alturas medidas: só libera o prato quando a medida assenta
+function assentou(y) {
+  const t = performance.now(); alturas.push([t, y]); while (t - alturas[0][0] > 1500) alturas.shift();
+  if (estado !== 'NORMAL' || alturas.length < 8 || t - alturas[0][0] < 700) return false;
+  const v = alturas.map(a => a[1]), mn = Math.min(...v), mx = Math.max(...v); return mn > .08 && mx < 2 && mx / mn < 1.35;
+}
+function mostrarBotao() { const b = $('#prender'); b.hidden = primeiro; b.textContent = preso ? 'Mover o prato' : 'Prender aqui'; b.classList.toggle('preso', preso); }
 $('#prender').addEventListener('click', () => { preso = !preso; mostrarBotao(); preso ? dica('Prato preso. Chegue perto devagar', true) : dica('Aponte para o lugar do prato'); });
 $('#fechar').addEventListener('click', () => location.reload());
 
@@ -88,8 +98,9 @@ $('#fechar').addEventListener('click', () => location.reload());
 const dir = new THREE.Vector3(), alvo = new THREE.Vector3(), Q = new THREE.Quaternion();
 function naMesa(cam) {
   dir.set(0, 0, -1).applyQuaternion(cam.quaternion);
-  if (dir.y > -.08 || cam.position.y < .05) return null;
-  const t = Math.min(-cam.position.y / dir.y, 1.6);
+  const desce = -dir.y; if (desce < .26 || cam.position.y < .05) return null; // menos de 15° para baixo: não é a mesa
+  if (primeiro) escala = cam.position.y / (desce + meio / DISTANCIA) / DISTANCIA;
+  const t = Math.min((cam.position.y - meio * escala) / desce, 3 * DISTANCIA * escala);
   return alvo.copy(cam.position).addScaledVector(dir, t).setY(0);
 }
 const modulo = () => ({
@@ -101,19 +112,22 @@ const modulo = () => ({
     const sol = new THREE.DirectionalLight(0xffffff, .9); sol.castShadow = true; sol.shadow.mapSize.set(1024, 1024); sol.shadow.radius = 6;
     Object.assign(sol.shadow.camera, { left: -.35, right: .35, top: .35, bottom: -.35, near: .1, far: 3 });
     sol.position.set(.35, 1.2, .3); prato3d.add(sol, sol.target); scene.add(prato3d);
-    camera.near = .01; camera.position.set(0, ALTURA, 0);
+    camera.near = .01; camera.far = 50; camera.position.set(0, ALTURA, 0);
     XR8.XrController.updateCameraProjectionMatrix({ origin: camera.position, facing: camera.quaternion });
-    dica('Mexa o celular devagar de um lado para o outro'); mostrarBotao();
+    dica('Mexa o celular devagar de um lado para o outro');
   },
   onUpdate: () => {
     if (!cena3 || preso) return;
-    const p = naMesa(cena3.camera); prato3d.visible = !!p || !primeiro; if (!p) return;
-    primeiro ? prato3d.position.copy(p) : prato3d.position.lerp(p, .25); primeiro = false;
+    const pronto = assentou(cena3.camera.position.y); prato3d.visible = !primeiro;
+    if (primeiro && !pronto) return;
+    const p = naMesa(cena3.camera); if (!p) { if (primeiro) dica('Aponte mais para baixo, para a mesa'); return; }
+    if (primeiro) { prato3d.position.copy(p); prato3d.scale.setScalar(escala); primeiro = false; prato3d.visible = true; mostrarBotao(); dica('Aponte para o lugar do prato', true); }
+    else prato3d.position.lerp(p, .25);
     prato3d.rotation.y = Math.atan2(cena3.camera.position.x - p.x, cena3.camera.position.z - p.z);
   },
   listeners: [{ event: 'reality.trackingstatus', process: ({ detail }) => {
     if (detail.status === estado) return; estado = detail.status;
-    if (estado === 'NORMAL') dica(preso ? 'Prato preso. Chegue perto devagar' : 'Aponte para o lugar do prato', true);
+    if (estado === 'NORMAL' && !primeiro) dica(preso ? 'Prato preso. Chegue perto devagar' : 'Aponte para o lugar do prato', true);
     else dica('Mexa o celular devagar de um lado para o outro');
   } }],
   onCameraStatusChange: ({ status }) => { if (status === 'failed') falhou('A câmera foi bloqueada. Recarregue a página e toque em Permitir.'); },
@@ -130,7 +144,7 @@ btn.addEventListener('click', async () => {
   tela.width = Math.round(innerWidth * dpr); tela.height = Math.round(innerHeight * dpr);
   tela.hidden = false; $('#tela').hidden = true; $('#topo').hidden = false;
   try {
-    XR8.XrController.configure({ disableWorldTracking: false, scale: par.get('escala') === 'real' ? 'absolute' : 'responsive' });
+    XR8.XrController.configure({ disableWorldTracking: false, scale: 'responsive' });
     XR8.addCameraPipelineModules([XR8.GlTextureRenderer.pipelineModule(), XR8.Threejs.pipelineModule(), XR8.XrController.pipelineModule(), modulo()]);
     XR8.run({ canvas: tela });
   } catch (e) { console.error(e); falhou('Este navegador não abriu a câmera. Copie o link e abra no Safari.'); }
