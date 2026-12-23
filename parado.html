@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<!--
+  PRATO PARADO: roda direto no Safari (iPhone) e no Chrome (Android), sem App Clip e sem procurar a mesa.
+  Câmera por getUserMedia + sensor de giro. O prato fica preso à DIREÇÃO em que foi colocado:
+  virar o celular não o move. Andar em volta dele não é medido (limite deste modo).
+  Uso: parado.html?id=PRATO   (câmera exige https). &debug=1 expõe a cena para testes.
+-->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Ver o prato com a câmera</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#fff;font-family:-apple-system,system-ui,sans-serif;color:#18202E}
+  [hidden]{display:none!important}
+  video,canvas{position:fixed;inset:0;width:100%;height:100%}
+  video{object-fit:cover}
+  canvas{touch-action:none}
+  #tela{position:fixed;inset:0;z-index:2;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center}
+  #tela img{width:220px;height:220px;object-fit:cover;border-radius:24px}
+  h1{font-size:22px;margin:0}
+  p{margin:0;color:#5B6472;font-size:15px;line-height:1.45;max-width:32ch}
+  button{border:0;border-radius:999px;font:600 16px/1 inherit;font-family:inherit;min-height:48px;padding:0 22px;background:#fff;color:#18202E}
+  #btn{background:#1662D4;color:#fff;font-size:18px;min-height:56px;padding:0 30px}
+  button:disabled{opacity:.5}
+  :focus-visible{outline:3px solid #1662D4;outline-offset:2px}
+  #erro{color:#B42318}
+  a{color:#1662D4;font-weight:600;min-height:44px;display:flex;align-items:center}
+  #topo{position:fixed;z-index:1;top:calc(14px + env(safe-area-inset-top));left:16px;right:16px;display:flex;justify-content:space-between;pointer-events:none}
+  #topo button{pointer-events:auto;box-shadow:0 4px 16px rgba(0,0,0,.18)}
+  #dica{position:fixed;z-index:1;left:50%;bottom:calc(28px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#fff;border-radius:18px;padding:12px 18px;font-size:15px;font-weight:600;color:#18202E;box-shadow:0 4px 16px rgba(0,0,0,.18);width:max-content;max-width:calc(100% - 40px);box-sizing:border-box;text-align:center;pointer-events:none}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay hidden></video>
+<div id="topo" hidden><button id="fechar">Fechar</button><button id="mover" hidden>Mover</button></div>
+<div id="dica" role="status" hidden></div>
+<main id="tela">
+  <img id="foto" alt="" hidden>
+  <h1 id="nome">Carregando…</h1>
+  <p>Aponte para a mesa e toque. O prato fica parado onde você colocar.</p>
+  <button id="btn" disabled>Carregando o prato…</button>
+  <p id="erro" role="alert"></p>
+  <a id="voltar" href="index.html">Voltar ao cardápio</a>
+</main>
+<script>
+  setTimeout(function(){ if(!window.__ok){ document.getElementById('erro').textContent='Não consegui carregar. Verifique a internet e recarregue a página.'; } },15000);
+</script>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+window.__ok = true;
+const $ = s => document.querySelector(s), rad = Math.PI / 180;
+const par = new URLSearchParams(location.search), id = par.get('id');
+const btn = $('#btn'), erro = $('#erro'), video = $('#cam');
+const dica = t => { $('#dica').textContent = t; $('#dica').hidden = !t; };
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+video.after(renderer.domElement);
+const cena = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, 0.02, 20);
+cena.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+cena.environmentIntensity = 0.7;
+const sol = new THREE.DirectionalLight(0xffffff, 0.9); sol.castShadow = true; sol.shadow.mapSize.set(1024, 1024); sol.shadow.radius = 6;
+Object.assign(sol.shadow.camera, { left: -.35, right: .35, top: .35, bottom: -.35, near: .1, far: 3 });
+cena.add(sol, sol.target);
+const prato3d = new THREE.Group(); prato3d.visible = false; cena.add(prato3d);
+const sombra = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: .32 }));
+sombra.receiveShadow = true; prato3d.add(sombra);
+function tamanho() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.fov = innerHeight > innerWidth ? 62 : 40; camera.updateProjectionMatrix(); }
+addEventListener('resize', tamanho); tamanho();
+
+let prato = null;
+try {
+  const d = await (await fetch('cardapio.json', { cache: 'no-cache' })).json();
+  prato = id ? d.produtos.find(p => p.id === id) : d.produtos[0];
+  if (!prato) throw 0;
+  $('#nome').textContent = prato.nome; $('#foto').src = prato.foto; $('#foto').hidden = false;
+  $('#voltar').href = 'produto.html?id=' + encodeURIComponent(prato.id); $('#voltar').textContent = 'Voltar ao prato';
+  const m = (await new GLTFLoader().loadAsync(prato.modelo3d.glb)).scene;
+  m.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  const cx = new THREE.Box3().setFromObject(m), c = cx.getCenter(new THREE.Vector3());
+  m.position.sub(new THREE.Vector3(c.x, cx.min.y, c.z)); prato3d.add(m);
+  btn.disabled = false; btn.textContent = 'Abrir câmera';
+} catch (e) { btn.textContent = 'Indisponível'; if (!prato) $('#nome').textContent = 'Prato não encontrado'; erro.textContent = 'Não consegui carregar o prato. Recarregue a página.'; }
+
+/* ---- giro do celular -> câmera 3D ---- */
+const alvoQ = new THREE.Quaternion(), eul = new THREE.Euler(), eixoZ = new THREE.Vector3(0, 0, 1);
+const q1 = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2), q0 = new THREE.Quaternion();
+let temGiro = false, ligado = false, preso = false, stream = null;
+const PADRAO = new THREE.Quaternion().setFromEuler(new THREE.Euler(-42 * rad, 0, 0));
+function giro(e) {
+  if (e.beta === null || e.gamma === null) return;
+  const tela = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * rad;
+  const q = new THREE.Quaternion().setFromEuler(eul.set(e.beta * rad, (e.alpha || 0) * rad, -e.gamma * rad, 'YXZ')).multiply(q1).multiply(q0.setFromAxisAngle(eixoZ, -tela));
+  if (!temGiro) { temGiro = true; camera.quaternion.copy(q); alvoQ.copy(q); }
+  else if (alvoQ.angleTo(q) > 0.12 * rad) alvoQ.copy(q); // tremor da mão: ignora
+}
+const MESA = 0.42; // altura estimada do celular sobre a mesa, em metros
+function pontoNaMesa(nx, ny) {
+  const d = new THREE.Vector3(nx, ny, .5).unproject(camera).sub(camera.position).normalize();
+  const h = new THREE.Vector3(d.x, 0, d.z); if (h.lengthSq() < 1e-6) h.set(0, 0, -1); 
+  const inc = Math.max(-d.y, .05), longe = Math.min(Math.hypot(d.x, d.z) / inc * MESA, .85);
+  return h.normalize().multiplyScalar(longe).setY(-MESA);
+}
+function frente() { return Math.atan2(-prato3d.position.x, -prato3d.position.z); }
+let escala = 1, giroPrato = 0;
+function soltar() { preso = false; $('#mover').hidden = true; dica('Aponte para a mesa e toque para prender o prato'); }
+function prender() { preso = true; $('#mover').hidden = false; dica('Arraste para ajustar. Dois dedos: tamanho e giro'); setTimeout(() => { if (preso) dica(''); }, 4500); }
+
+btn.addEventListener('click', async () => {
+  btn.disabled = true; erro.textContent = '';
+  // os dois pedidos saem no mesmo toque: o Safari exige isso
+  const DOE = window.DeviceOrientationEvent;
+  const pGiro = DOE && DOE.requestPermission ? DOE.requestPermission().catch(() => 'denied') : Promise.resolve('granted');
+  try {
+    if (!navigator.mediaDevices) throw { name: 'SemCamera' };
+    const pCam = navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    stream = await pCam;
+    if (await pGiro === 'granted') addEventListener('deviceorientation', giro);
+    video.srcObject = stream; video.hidden = false; await video.play().catch(() => {});
+    camera.quaternion.copy(PADRAO); alvoQ.copy(PADRAO);
+    escala = 1; giroPrato = 0; ligado = true; prato3d.visible = true;
+    $('#tela').hidden = true; $('#topo').hidden = false; soltar();
+    renderer.setAnimationLoop(quadro);
+  } catch (e) {
+    erro.textContent = e.name === 'NotAllowedError' ? 'A câmera foi bloqueada. Recarregue a página e toque em Permitir.'
+      : e.name === 'SemCamera' ? 'Este navegador não libera a câmera. Copie o link e abra no Safari.' : 'Não consegui abrir a câmera. Feche outros apps que usam a câmera e tente de novo.';
+  }
+  btn.disabled = false;
+});
+function fechar() {
+  ligado = false; renderer.setAnimationLoop(null); removeEventListener('deviceorientation', giro); temGiro = false;
+  if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; video.hidden = true;
+  $('#tela').hidden = false; $('#topo').hidden = true; dica(''); prato3d.visible = false; renderer.clear();
+}
+$('#fechar').addEventListener('click', fechar);
+$('#mover').addEventListener('click', soltar);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && stream) video.play().catch(() => {}); });
+
+/* ---- toques ---- */
+const dedos = new Map(); let mexeu = 0, par0 = null;
+const tela2 = e => [e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2];
+const dupla = () => { const [a, b] = [...dedos.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x) }; };
+const cv = renderer.domElement;
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); dedos.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (dedos.size === 1) mexeu = 0; if (dedos.size === 2) { par0 = { ...dupla(), e: escala, g: giroPrato }; mexeu = 99; } });
+cv.addEventListener('pointermove', e => {
+  const p = dedos.get(e.pointerId); if (!p || !ligado) return;
+  const ax = p.x, ay = p.y; mexeu += Math.hypot(e.clientX - ax, e.clientY - ay); p.x = e.clientX; p.y = e.clientY;
+  if (dedos.size === 2 && par0) { const n = dupla(); escala = Math.min(2.5, Math.max(.4, par0.e * n.d / par0.d)); giroPrato = par0.g - (n.a - par0.a); }
+  else if (dedos.size === 1 && preso && mexeu > 8) { // move junto com o dedo, sem pular para baixo dele
+    const de = pontoNaMesa(...tela2({ clientX: ax, clientY: ay })), ate = pontoNaMesa(...tela2(e));
+    const f = frente(); prato3d.position.add(ate.sub(de)); prato3d.position.y = -MESA; giroPrato += f - frente();
+  }
+});
+const solta = e => { if (dedos.delete(e.pointerId) && e.type === 'pointerup' && !dedos.size && mexeu < 10 && ligado && !preso) prender(); if (dedos.size < 2) par0 = null; };
+cv.addEventListener('pointerup', solta); cv.addEventListener('pointercancel', solta);
+
+const meta = new THREE.Vector3();
+function quadro() {
+  // segue firme em movimento rápido e alisa o tremor em movimento lento
+  const ang = camera.quaternion.angleTo(alvoQ); camera.quaternion.slerp(alvoQ, Math.min(1, .18 + ang * 6));
+  camera.updateMatrixWorld();
+  if (!preso) { meta.copy(pontoNaMesa(0, -.12)); prato3d.position.lengthSq() < 1e-6 ? prato3d.position.copy(meta) : prato3d.position.lerp(meta, .25); }
+  prato3d.rotation.y = frente() + giroPrato; prato3d.scale.setScalar(escala);
+  sol.target.position.copy(prato3d.position); sol.position.copy(prato3d.position).add(new THREE.Vector3(.35, 1.2, .3));
+  renderer.render(cena, camera);
+}
+if (par.has('debug')) window.__parado = { camera, prato3d, estado: () => ({ preso, temGiro, escala }) };
+</script>
+</body>
+</html>
