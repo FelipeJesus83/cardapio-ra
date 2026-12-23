@@ -76,7 +76,7 @@ window.__raCarregado = true; // three.js chegou
 const id = new URLSearchParams(location.search).get('id'); // sem padrão: nunca mostrar outro prato calado
 const $ = s => document.querySelector(s);
 const dica = $('#dica'), btn = $('#btn'), erro = $('#erro');
-const mostrarDica = t => { dica.textContent = t; dica.style.display = t ? 'block' : 'none'; };
+const mostrarDica = t => { if (dica.textContent === t && t) return; dica.textContent = t; dica.style.display = t ? 'block' : 'none'; };
 // Mostra links de saída (texto via textContent: o id vem da URL, nunca vira HTML)
 function mostrarSaida(msg, links) {
   erro.textContent = msg;
@@ -164,9 +164,17 @@ grupo.add(sombra);
 
 // mira (onde vai cair)
 const mira = new THREE.Mesh(
-  new THREE.RingGeometry(0.06, 0.075, 48).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 })
+  new THREE.RingGeometry(0.062, 0.08, 64).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0x1662D4, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide })
 );
+mira.renderOrder = 2;
+// contorno branco: a mira aparece tanto em mesa clara quanto escura
+const contorno = new THREE.Mesh(
+  new THREE.RingGeometry(0.055, 0.088, 64).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false, side: THREE.DoubleSide })
+);
+contorno.renderOrder = 1;
+mira.add(contorno);
 mira.matrixAutoUpdate = false;
 mira.visible = false;
 scene.add(mira);
@@ -255,6 +263,7 @@ function sair() {
 mover.addEventListener('click', async () => {
   if (!session) return;
   limparPrato();
+  esquecerMesa();
   inicioRA = performance.now() - 3000; // reserva já liberada
   try { if (!hitSource) hitSource = await criarHitSource(); } catch (e) {}
   mostrarDica('Mire o círculo na mesa e toque');
@@ -282,7 +291,7 @@ async function iniciar() {
     document.documentElement.classList.add('ra');
     renderer.setClearColor(0x000000, 0);
     mostrarDica('Mexa o celular devagar sobre a mesa');
-    inicioRA = performance.now();
+    inicioRA = performance.now(); esquecerMesa();
     viewer = await session.requestReferenceSpace('viewer');
     hitSource = await criarHitSource();
     if (debug) erro.textContent = 'recursos: ' + JSON.stringify(session.enabledFeatures || '?');
@@ -341,6 +350,29 @@ function alvoReserva(camPos, camDir) {
   return { pos: p, quat: new THREE.Quaternion() };
 }
 
+/* ESTABILIZADOR (início) — o ARKit/ARCore perde a mesa por alguns quadros o tempo todo.
+   Guardamos a altura da mesa: sem leitura, a mira continua nela; altura nova só vale se durar 0,4 s. */
+const mesa = { y: null, cand: null, candT: 0 };
+function esquecerMesa() { mesa.y = mesa.cand = null; mesa.candT = 0; }
+function estabilizar(achado, camPos, camDir, agora) {
+  if (achado) {
+    const y = achado.pos.y;
+    if (mesa.y === null) mesa.y = y;
+    else if (Math.abs(y - mesa.y) < 0.08) { mesa.y += (y - mesa.y) * 0.2; mesa.cand = null; }
+    else if (mesa.cand !== null && Math.abs(y - mesa.cand) < 0.08) {
+      if (agora - mesa.candT > 400) { mesa.y = y; mesa.cand = null; }
+    } else { mesa.cand = y; mesa.candT = agora; }
+    if (Math.abs(y - mesa.y) < 0.08) return achado;
+  }
+  if (mesa.y === null) return null;
+  // sem leitura boa: onde o centro da tela cruza a altura conhecida da mesa
+  if (camDir.y > -0.05) return null;
+  const t = (mesa.y - camPos.y) / camDir.y;
+  if (t < 0.1 || t > 3) return null;
+  return { pos: camPos.clone().addScaledVector(camDir, t), quat: new THREE.Quaternion(), real: true };
+}
+/* ESTABILIZADOR (fim) */
+
 async function prender(frame, pos, quat, hit) {
   // Tenta âncora (o ARKit/ARCore corrige a posição quando refina o mapa = sem deriva).
   soltarAncora();
@@ -359,11 +391,13 @@ async function prender(frame, pos, quat, hit) {
 
 function colocar(frame) {
   if (colocado || !alvo) return;
-  if (!alvo.real && performance.now() - inicioRA < 3000) return;
+  if (!alvo.real && performance.now() - inicioRA < 1500) return;
   reserva = !alvo.real;
   // hit do próprio quadro do toque (necessário para a âncora presa à superfície)
   let hit = null;
-  if (frame && hitSource && alvo.real && alvo.deHit) hit = frame.getHitTestResults(hitSource)[0] || null;
+  if (frame && hitSource && alvo.real && alvo.deHit) {
+    hit = frame.getHitTestResults(hitSource).find(h => { const q = h.getPose(ref()); return q && Math.abs(q.transform.position.y - alvo.pos.y) < 0.08; }) || null;
+  }
   base.position.copy(alvo.pos);
   base.quaternion.copy(alvo.real ? alvo.quat : new THREE.Quaternion());
   prender(frame, base.position, base.quaternion, hit);
@@ -389,27 +423,30 @@ renderer.setAnimationLoop((t, frame) => {
     const { pos: camPos, dir: camDir } = poseCamera(frame);
     const hits = frame.getHitTestResults(hitSource);
     let achado = null;
-    if (hits.length) {
-      const pose = hits[0].getPose(ref());
+    for (const h of hits) {
+      const pose = h.getPose(ref());
       if (pose) {
         tmpM.fromArray(pose.transform.matrix); tmpM.decompose(tmpV, tmpQ, tmpS);
         // aceita só superfícies quase horizontais (normal = eixo Y da pose)
         const normal = new THREE.Vector3(0, 1, 0).applyQuaternion(tmpQ);
-        if (normal.y > 0.8) { achado = { pos: tmpV.clone(), quat: tmpQ.clone(), real: true, hit: hits[0] }; }
+        if (normal.y > 0.8) { achado = { pos: tmpV.clone(), quat: tmpQ.clone(), real: true, hit: h }; break; }
       }
     }
     if (!achado) { const p = raioNosPlanos(frame, camPos, camDir); if (p) achado = { ...p, real: true }; }
 
     if (!colocado) {
       const tempo = performance.now() - inicioRA;
-      const novo = achado || (tempo > 3000 ? { ...alvoReserva(camPos, camDir), real: false } : null);
+      const firme = estabilizar(achado, camPos, camDir, performance.now());
+      // mesa já vista mas fora da mira (celular virado para cima): a mira espera onde estava
+      const parada = !firme && mesa.y !== null && mira.visible ? { pos: miraPos.clone(), quat: miraQuat.clone(), real: true } : null;
+      const novo = firme || parada || (tempo > 1500 ? { ...alvoReserva(camPos, camDir), real: false } : null);
       if (novo) {
         // suavização da mira: segue o alvo devagar; salto grande = pula direto
         if (!mira.visible || miraPos.distanceTo(novo.pos) > 0.3) { miraPos.copy(novo.pos); miraQuat.copy(novo.quat); }
         else { miraPos.lerp(novo.pos, 0.2); miraQuat.slerp(novo.quat, 0.2); }
         mira.position.copy(miraPos); mira.quaternion.copy(miraQuat);
         mira.visible = true;
-        anel.opacity = novo.real ? 0.95 : 0.45;
+        anel.opacity = novo.real ? 0.95 : 0.6; contorno.material.opacity = novo.real ? 0.9 : 0.5;
         alvo = { pos: miraPos.clone(), quat: miraQuat.clone(), real: novo.real, deHit: !!novo.hit };
         mostrarDica(novo.real ? 'Toque na tela para colocar o prato'
                               : 'Não achei a mesa. Mire o círculo nela e toque');
